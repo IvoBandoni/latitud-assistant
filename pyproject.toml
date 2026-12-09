@@ -1,22 +1,74 @@
-# pyproject.toml es el equivalente al pom.xml / build.gradle de Java:
-# metadatos del proyecto, dependencias y configuración de herramientas.
+# pyproject.toml
+#
+# ═══════════════════════════════════════════════════════════════════
+# ¿QUÉ ES ESTE ARCHIVO?
+# ═══════════════════════════════════════════════════════════════════
+# Es el equivalente al pom.xml (Maven) o build.gradle de Java: nombre y
+# versión del proyecto, dependencias y configuración de herramientas.
+# Está escrito en TOML, un formato de configuración tipo .ini:
+#   [seccion]        → agrupa claves
+#   clave = "valor"  → una opción
+#
+# ═══════════════════════════════════════════════════════════════════
+# ¿QUÉ ES EL ENTORNO VIRTUAL (.venv)?
+# ═══════════════════════════════════════════════════════════════════
+# En Java, Maven baja las dependencias a ~/.m2 y cada proyecto elige sus
+# versiones en el pom. En Python, `pip install` instala en el intérprete
+# que lo ejecuta; si fuera el Python global, todos los proyectos
+# compartirían las mismas versiones y chocarían.
+#
+# La solución es un ENTORNO VIRTUAL: una copia liviana de Python dentro
+# de la carpeta .venv, con sus propios paquetes, solo para este proyecto.
+#
+#   python -m venv .venv        → lo crea (una sola vez)
+#   .venv\Scripts\activate      → lo activa en la terminal (Windows);
+#                                 aparece "(.venv)" al principio del prompt
+#   pip install -e ".[dev]"     → instala el proyecto y sus dependencias
+#   deactivate                  → vuelve al Python global
+#
+# .venv NO se sube a git (está en .gitignore): cada uno lo recrea con
+# los comandos de arriba, igual que nadie sube la carpeta target/.
+#
+# El -e de pip significa "editable": en vez de copiar el código al
+# entorno, lo enlaza a esta carpeta. Así cada cambio que hagas en src/
+# se ve al instante sin reinstalar.
+# ".[dev]" = "este proyecto (.) más las dependencias del grupo dev".
+# ═══════════════════════════════════════════════════════════════════
+
+# ─────────────────────────────────────────────────────────────────────────────
+# CÓMO SE EMPAQUETA EL PROYECTO
+# ─────────────────────────────────────────────────────────────────────────────
+# setuptools es la herramienta que convierte el código en un paquete
+# instalable (≈ el maven-jar-plugin).
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
+# ─────────────────────────────────────────────────────────────────────────────
+# METADATOS Y DEPENDENCIAS
+# ─────────────────────────────────────────────────────────────────────────────
 [project]
 name = "latitud-assistant"
 version = "0.1.0"
 description = "AI assistant for Latitud App: support Q&A, class review and class drafting."
-requires-python = ">=3.10"
+requires-python = ">=3.10"   # usamos `str | None`, que existe desde 3.10
+
+# Dependencias de ejecución (≈ <dependencies> con scope compile).
+# Vacío por ahora; en la semana 2 se suman fastapi y anthropic.
 dependencies = []
 
 [project.optional-dependencies]
-# Dependencias solo de desarrollo (como <scope>test</scope> en Maven).
+# Dependencias solo de desarrollo (≈ <scope>test</scope> en Maven):
+# hacen falta para correr los tests, no para usar la aplicación.
 dev = ["pytest>=8"]
 
+# ─────────────────────────────────────────────────────────────────────────────
+# CONFIGURACIÓN DE HERRAMIENTAS
+# ─────────────────────────────────────────────────────────────────────────────
+# Le dice a setuptools que el código está dentro de src/ (src layout).
 [tool.setuptools.packages.find]
 where = ["src"]
 
+# pytest lee su configuración de esta sección: los tests están en tests/.
 [tool.pytest.ini_options]
 testpaths = ["tests"]
