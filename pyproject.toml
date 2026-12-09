@@ -1,0 +1,22 @@
+# pyproject.toml es el equivalente al pom.xml / build.gradle de Java:
+# metadatos del proyecto, dependencias y configuración de herramientas.
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "latitud-assistant"
+version = "0.1.0"
+description = "AI assistant for Latitud App: support Q&A, class review and class drafting."
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+# Dependencias solo de desarrollo (como <scope>test</scope> en Maven).
+dev = ["pytest>=8"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
