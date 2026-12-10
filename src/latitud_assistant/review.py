@@ -24,6 +24,7 @@
 # ─────────────────────────────────────────────────────────────────────────────
 # Orden convencional (PEP 8): 1) biblioteca estándar, 2) paquetes de
 # terceros, 3) nuestro propio código. Cada grupo separado por una línea.
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import Enum
@@ -168,6 +169,49 @@ def check_event(event: Event) -> list[Issue]:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# REGLAS DEL CONJUNTO
+# ─────────────────────────────────────────────────────────────────────────────
+# check_event mira UN evento. Saber si un nombre está repetido exige ver
+# TODOS los eventos de la clase, por eso esta regla va aparte.
+
+
+def _normalize_name(name: str) -> str:
+    # .strip() saca los espacios de los extremos y .casefold() pasa a
+    # minúsculas para comparar (como toLowerCase(), pero contempla más
+    # alfabetos). "  revolución de mayo " y "Revolución de Mayo" quedan iguales.
+    return name.strip().casefold()
+
+
+def _check_duplicate_names(events: list[Event]) -> list[Issue]:
+    """Marca todos los eventos cuyo nombre se repite dentro de la clase."""
+    # ═══════════════════════════════════════════════════════════════
+    # ¿QUÉ ES UN Counter?
+    # ═══════════════════════════════════════════════════════════════
+    # Un diccionario especializado en CONTAR: recorre una colección y
+    # guarda cuántas veces aparece cada elemento.
+    #
+    #   Counter(["mayo", "mayo", "andes"])  →  {"mayo": 2, "andes": 1}
+    #
+    # En Java: Collectors.groupingBy(x -> x, Collectors.counting())
+    # ═══════════════════════════════════════════════════════════════
+    counts = Counter(_normalize_name(event.name) for event in events)
+
+    # Segunda pasada: ya sabemos cuántas veces aparece cada nombre, así
+    # que el `if` del final deja pasar solo los eventos repetidos. Son dos
+    # recorridos simples, O(n), en vez de comparar todos contra todos, O(n²).
+    return [
+        Issue(
+            event.id,
+            "duplicate_name",
+            Severity.WARNING,
+            f"Hay más de un evento llamado «{event.name.strip()}» en la clase.",
+        )
+        for event in events
+        if counts[_normalize_name(event.name)] > 1
+    ]
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # REVISIÓN DE UNA CLASE COMPLETA
 # ─────────────────────────────────────────────────────────────────────────────
 # ═══════════════════════════════════════════════════════════════════
@@ -186,6 +230,10 @@ def check_event(event: Event) -> list[Issue]:
 # ═══════════════════════════════════════════════════════════════════
 def review_class(events: Iterable[Event]) -> list[Issue]:
     """Revisa todos los eventos de una clase y junta las observaciones."""
+    # Pasamos a lista porque vamos a recorrer los eventos más de una vez, y
+    # un generador se agota en la primera pasada.
+    events = list(events)
+
     # COMPREHENSION CON DOS for: aplana una lista de listas en una sola.
     # Se lee en el mismo orden que dos for anidados:
     #
@@ -195,4 +243,9 @@ def review_class(events: Iterable[Event]) -> list[Issue]:
     #           result.append(issue)
     #
     # En Java: events.stream().flatMap(e -> checkEvent(e).stream()).toList()
-    return [issue for event in events for issue in check_event(event)]
+    issues =[issue for event in events for issue in check_event(event)]
+
+    # .extend() agrega TODOS los elementos de otra lista (≈ addAll()).
+    # .append() agregaría la lista entera como un único elemento.
+    issues.extend(_check_duplicate_names(events))
+    return issues

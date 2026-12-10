@@ -38,7 +38,7 @@ def make_event(**overrides) -> Event:
         era="modern",
         description="Se forma la Primera Junta en Buenos Aires.",
         source_url="https://es.wikipedia.org/wiki/Revolución_de_Mayo",
-        image_url="https://example.com/mayo.jpg"
+        image_url="https://example.com/mayo.jpg",
     )
     return Event(**{**base, **overrides})
 
@@ -85,11 +85,12 @@ def test_sin_fuente_es_solo_sugerencia():
     issues = check_event(make_event(source_url=None))
     assert codes(issues) == {"source_missing"}
     assert issues[0].severity is Severity.INFO
-    
+
+
 def test_sin_imagen_es_solo_sugerencia():
     issues = check_event(make_event(image_url=None))
     assert codes(issues) == {"image_missing"}
-    assert issues[0].severity is Severity.INFO    
+    assert issues[0].severity is Severity.INFO
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -97,9 +98,10 @@ def test_sin_imagen_es_solo_sugerencia():
 # ─────────────────────────────────────────────────────────────────────────────
 def test_review_class_junta_observaciones_de_todos_los_eventos():
     events = [
-        make_event(id=1),  # sin problemas
-        make_event(id=2, era="ancient"),
-        make_event(id=3, description=""),
+        # Nombres distintos: si no, también saltaría la regla de duplicados.
+        make_event(id=1, name="Revolución de Mayo"),  # sin problemas
+        make_event(id=2, name="Cruce de los Andes", era="ancient"),
+        make_event(id=3, name="Batalla de Tucumán", description=""),
     ]
     issues = review_class(events)
     # Set de TUPLAS (event_id, code): verifica a la vez QUÉ problema hay
@@ -111,3 +113,37 @@ def test_review_class_junta_observaciones_de_todos_los_eventos():
     }
 
 
+# ── Duplicados ──────────────────────────────────────────────────────
+def test_nombres_repetidos_se_marcan_en_todos_los_eventos():
+    events = [
+        make_event(id=1, name="Revolución de Mayo"),
+        make_event(id=2, name="Revolución de Mayo"),
+        make_event(id=3, name="Cruce de los Andes"),
+    ]
+    issues = review_class(events)
+    # Se marcan el 1 y el 2 (los dos, para que el docente elija cuál
+    # borrar). El 3 no aparece: al comparar el set completo, el test
+    # también verifica que NO se marque de más.
+    assert {(i.event_id, i.code) for i in issues} == {
+        (1, "duplicate_name"),
+        (2, "duplicate_name"),
+    }
+    # all() da True si la condición se cumple para TODOS los elementos
+    # (≈ stream().allMatch(...)).
+    assert all(i.severity is Severity.WARNING for i in issues)
+
+
+def test_duplicados_ignora_mayusculas_y_espacios():
+    events = [
+        make_event(id=1, name="Revolución de Mayo"),
+        make_event(id=2, name="  revolución de mayo "),
+    ]
+    assert codes(review_class(events)) == {"duplicate_name"}
+
+
+def test_review_class_acepta_un_generador():
+    # Con paréntesis en vez de corchetes, esto es un GENERADOR: se puede
+    # recorrer UNA sola vez. Si review_class no lo convirtiera a lista, la
+    # segunda pasada lo encontraría vacío y no detectaría los duplicados.
+    events = (make_event(id=n) for n in (1, 2))
+    assert codes(review_class(events)) == {"duplicate_name"}
