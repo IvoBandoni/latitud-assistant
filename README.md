@@ -28,6 +28,8 @@ pip install -e ".[dev]"
 pytest
 ```
 
+Before committing: `ruff format`, `ruff check`, `pytest`.
+
 ## Layout
 
 ```

@@ -243,7 +243,7 @@ def review_class(events: Iterable[Event]) -> list[Issue]:
     #           result.append(issue)
     #
     # En Java: events.stream().flatMap(e -> checkEvent(e).stream()).toList()
-    issues =[issue for event in events for issue in check_event(event)]
+    issues = [issue for event in events for issue in check_event(event)]
 
     # .extend() agrega TODOS los elementos de otra lista (≈ addAll()).
     # .append() agregaría la lista entera como un único elemento.

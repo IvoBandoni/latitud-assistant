@@ -43,6 +43,10 @@ def test_eras_son_contiguas():
     #
     # `for previous, current in ...` DESEMPAQUETA cada tupla en dos
     # variables a la vez (como una destructuring assignment).
+    #
+    # Si una secuencia es más corta, zip() corta ahí sin avisar. Con
+    # strict=True daría error. Acá ERAS[1:] siempre tiene una menos, así
+    # que strict=False deja escrito que la diferencia es a propósito.
     # ═══════════════════════════════════════════════════════════════
-    for previous, current in zip(ERAS, ERAS[1:]):
+    for previous, current in zip(ERAS, ERAS[1:], strict=False):
         assert previous.end == current.start

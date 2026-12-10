@@ -60,7 +60,7 @@ dependencies = []
 [project.optional-dependencies]
 # Dependencias solo de desarrollo (≈ <scope>test</scope> en Maven):
 # hacen falta para correr los tests, no para usar la aplicación.
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "ruff>=0.17"]
 
 # ─────────────────────────────────────────────────────────────────────────────
 # CONFIGURACIÓN DE HERRAMIENTAS
@@ -72,3 +72,23 @@ where = ["src"]
 # pytest lee su configuración de esta sección: los tests están en tests/.
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+# ═══════════════════════════════════════════════════════════════════
+# ¿QUÉ ES RUFF?
+# ═══════════════════════════════════════════════════════════════════
+# Formateador y linter de Python (≈ google-java-format + Checkstyle).
+#   ruff format       → acomoda el estilo, sin cambiar lo que hace el código
+#   ruff check        → avisa de problemas sin ejecutar el código
+#   ruff check --fix  → corrige solo los que se pueden arreglar sin riesgo
+#
+# Antes de cada commit:  ruff format  →  ruff check  →  pytest
+# ═══════════════════════════════════════════════════════════════════
+[tool.ruff.lint]
+# Cada código activa una familia de reglas:
+select = [
+    "E4", "E7", "E9",  # errores de sintaxis e imports, comparaciones con None
+    "F",               # variables e imports sin usar, nombres que no existen
+    "I",               # orden de los imports
+    "B",               # trampas comunes, como una lista por valor por defecto
+    "UP",              # sintaxis vieja que tiene una versión moderna
+]
