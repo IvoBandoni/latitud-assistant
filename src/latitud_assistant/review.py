@@ -154,6 +154,16 @@ def check_event(event: Event) -> list[Issue]:
             )
         )
 
+    if not event.image_url:
+        issues.append(
+            Issue(
+                event.id,
+                "image_missing",
+                Severity.INFO,
+                "Conviene agregar una imagen.",
+            )
+        )
+
     return issues
 
 

@@ -38,6 +38,7 @@ def make_event(**overrides) -> Event:
         era="modern",
         description="Se forma la Primera Junta en Buenos Aires.",
         source_url="https://es.wikipedia.org/wiki/Revolución_de_Mayo",
+        image_url="https://example.com/mayo.jpg"
     )
     return Event(**{**base, **overrides})
 
@@ -84,6 +85,11 @@ def test_sin_fuente_es_solo_sugerencia():
     issues = check_event(make_event(source_url=None))
     assert codes(issues) == {"source_missing"}
     assert issues[0].severity is Severity.INFO
+    
+def test_sin_imagen_es_solo_sugerencia():
+    issues = check_event(make_event(image_url=None))
+    assert codes(issues) == {"image_missing"}
+    assert issues[0].severity is Severity.INFO    
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -103,3 +109,5 @@ def test_review_class_junta_observaciones_de_todos_los_eventos():
         (2, "era_mismatch"),
         (3, "description_missing"),
     }
+
+
