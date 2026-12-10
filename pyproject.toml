@@ -54,13 +54,16 @@ description = "AI assistant for Latitud App: support Q&A, class review and class
 requires-python = ">=3.10"   # usamos `str | None`, que existe desde 3.10
 
 # Dependencias de ejecución (≈ <dependencies> con scope compile).
-# Vacío por ahora; en la semana 2 se suman fastapi y anthropic.
-dependencies = []
+dependencies = [
+    "fastapi>=0.162",  # framework para la API (trae Pydantic)
+    "uvicorn>=0.30",   # servidor que la ejecuta (≈ el Tomcat de Spring Boot)
+]
 
 [project.optional-dependencies]
 # Dependencias solo de desarrollo (≈ <scope>test</scope> en Maven):
 # hacen falta para correr los tests, no para usar la aplicación.
-dev = ["pytest>=8", "ruff>=0.17"]
+# httpx2 lo usa el cliente de pruebas de FastAPI.
+dev = ["httpx2", "pytest>=8", "ruff>=0.17"]
 
 # ─────────────────────────────────────────────────────────────────────────────
 # CONFIGURACIÓN DE HERRAMIENTAS

@@ -5,19 +5,39 @@
 
 """Modelos de datos que vienen de la API de Latitud."""
 
-from dataclasses import dataclass
+from pydantic import BaseModel, ConfigDict
 
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Event
 # ─────────────────────────────────────────────────────────────────────────────
-# Refleja una parte de `EventResponse` de la API Go: solo los campos que
-# usa el revisor por ahora. Cuando conectemos la API real (semana 2+),
-# este modelo va a pasar a ser un modelo de Pydantic, que además de
-# declarar los tipos los VALIDA al recibir el JSON.
-@dataclass(frozen=True)
-class Event:
+# ═══════════════════════════════════════════════════════════════════
+# ¿QUÉ ES PYDANTIC Y POR QUÉ YA NO ES UN @dataclass?
+# ═══════════════════════════════════════════════════════════════════
+# En dates.py vimos que Python NO verifica los type hints al ejecutar.
+# Con un dataclass, Event(id="hola", ...) se crea sin quejarse. Está bien
+# para datos que armamos nosotros, pero un JSON que llega de afuera puede
+# traer cualquier cosa.
+#
+# Pydantic usa esos mismos type hints para VALIDAR: si falta un campo o
+# el tipo no corresponde, tira un ValidationError que dice cuál fue.
+# Alcanza con heredar de BaseModel.
+#
+# En Java sería juntar Jackson (JSON → objeto) con Bean Validation
+# (@NotNull, @Valid).
+#
+# Regla práctica: Pydantic en el BORDE (datos que entran), dataclass para
+# lo interno (Era, Issue).
+# ═══════════════════════════════════════════════════════════════════
+#
+# Refleja una parte de `EventResponse` de la API Go. El JSON real trae más
+# campos (type, coordinates, org_id...): Pydantic ignora los que no están
+# declarados acá, así que se puede mandar el evento completo.
+class Event(BaseModel):
     """Evento de una clase de Latitud."""
+
+    # El equivalente a frozen=True de los dataclasses: inmutable.
+    model_config = ConfigDict(frozen=True)
 
     # Campos OBLIGATORIOS: sin valor por defecto, hay que pasarlos sí o sí.
     id: int
@@ -39,11 +59,11 @@ class Event:
     #   Event(id=1, name="Mayo", date="1810", era="modern", source_url="...")
     # Así no importa el orden y se lee mucho mejor. Los tests lo usan.
     #
-    # ⚠ Trampa clásica: nunca usar una lista como valor por defecto
-    # (tags: list = []). Esa lista se crearía UNA sola vez y la
-    # compartirían todos los objetos. Para eso existe
-    # field(default_factory=list). Con str y None no hay problema
-    # porque son inmutables.
+    # ⚠ Trampa clásica: en una FUNCIÓN, nunca usar una lista como valor
+    # por defecto (def f(tags=[])). Esa lista se crea UNA sola vez y la
+    # comparten todas las llamadas. Pydantic se cuida solo de esto (copia
+    # el valor), pero las funciones comunes no. Con str y None no hay
+    # problema, porque son inmutables.
     # ═══════════════════════════════════════════════════════════════
     description: str = ""  # Markdown
     source_url: str | None = None
