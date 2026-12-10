@@ -14,7 +14,7 @@ atlas for teachers. It will:
 | Week | Deliverable | Status |
 |------|-------------|--------|
 | 1 | Project setup, rule-based class review, tests | ✅ |
-| 2 | FastAPI + first Claude call | 🚧 |
+| 2 | FastAPI + first Claude call | ✅ |
 | 3–6 | Support RAG + evals | — |
 | 7 | MCP server + LLM class review | — |
 | 8 | Deploy | — |
@@ -28,16 +28,20 @@ pip install -e ".[dev]"
 pytest
 ```
 
+To use `/ask`, copy `.env.example` to `.env` and add your Anthropic API key. The tests
+use a simulated Claude, so they need no key and cost nothing.
+
 Start the API and open http://127.0.0.1:8000/docs to try it from the browser:
 
 ```bash
-uvicorn latitud_assistant.api:app --reload
+uvicorn latitud_assistant.api:app --reload --env-file .env
 ```
 
 | Endpoint | What it does |
 |----------|--------------|
 | `GET /health` | Liveness check |
 | `POST /review` | Rule-based review of a class's events (no LLM, no cost) |
+| `POST /ask` | Support question answered by Claude, with token usage and cost |
 
 Before committing: `ruff format`, `ruff check`, `pytest`.
 
@@ -45,10 +49,12 @@ Before committing: `ruff format`, `ruff check`, `pytest`.
 
 ```
 src/latitud_assistant/
-  api.py      HTTP API (FastAPI)
-  dates.py    free-text dates ("480 a.C.") -> comparable years
-  eras.py     historical eras and year -> era lookup
-  models.py   data coming from the Latitud API
-  review.py   rule-based class review
+  api.py        HTTP API (FastAPI)
+  assistant.py  support questions answered by Claude
+  knowledge.py  what the assistant knows about Latitud (until RAG)
+  dates.py      free-text dates ("480 a.C.") -> comparable years
+  eras.py       historical eras and year -> era lookup
+  models.py     data coming from the Latitud API
+  review.py     rule-based class review
 tests/
 ```

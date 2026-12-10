@@ -13,7 +13,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from latitud_assistant.api import app
+from latitud_assistant.api import app, get_client
 
 client = TestClient(app)
 
@@ -75,3 +75,49 @@ def test_review_devuelve_las_observaciones_como_json():
 def test_review_rechaza_datos_invalidos(body):
     # 422 Unprocessable Entity: el JSON se entiende, pero no cumple las reglas.
     assert client.post("/review", json=body).status_code == 422
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# /ask
+# ─────────────────────────────────────────────────────────────────────────────
+# Una fixture puede pedir otra. Con `yield`, lo de arriba corre ANTES del test
+# y lo de abajo DESPUÉS, aunque el test falle (≈ @BeforeEach + @AfterEach).
+@pytest.fixture
+def claude(fake_claude):
+    # Cambia get_client por una función que devuelve el cliente simulado.
+    # `lambda: x` es una función sin nombre (≈ () -> x en Java).
+    app.dependency_overrides[get_client] = lambda: fake_claude.client
+    yield fake_claude
+    app.dependency_overrides.clear()
+
+
+def test_ask(claude):
+    response = client.post("/ask", json={"question": "¿Cómo comparto una clase?"})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["answer"] == "Tocá el botón 🔗."
+    assert body["found"] is True
+    assert body["cost_usd"] == pytest.approx(0.0002)
+
+
+@pytest.mark.parametrize("question", ["", "   ", "a" * 501])
+def test_ask_rechaza_preguntas_invalidas_sin_gastar(claude, question):
+    response = client.post("/ask", json={"question": question})
+    assert response.status_code == 422
+    assert claude.requests == []  # a Claude no le llegó nada
+
+
+def test_ask_no_muestra_el_error_interno(claude):
+    claude.status = 401
+    response = client.post("/ask", json={"question": "¿Cómo creo un curso?"})
+    assert response.status_code == 503
+    assert "simulado" not in response.text
+
+
+# `monkeypatch` es una fixture de pytest que cambia algo (acá, una variable de
+# entorno) y lo deja como estaba al terminar el test.
+def test_ask_sin_clave_configurada(monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    get_client.cache_clear()  # por si otro test ya había creado el cliente
+    response = client.post("/ask", json={"question": "¿Cómo creo un curso?"})
+    assert response.status_code == 503

@@ -55,6 +55,7 @@ requires-python = ">=3.10"   # usamos `str | None`, que existe desde 3.10
 
 # Dependencias de ejecución (≈ <dependencies> con scope compile).
 dependencies = [
+    "anthropic>=2.19",  # SDK oficial para llamar a Claude
     "fastapi>=0.162",  # framework para la API (trae Pydantic)
     "uvicorn>=0.30",   # servidor que la ejecuta (≈ el Tomcat de Spring Boot)
 ]
@@ -62,8 +63,9 @@ dependencies = [
 [project.optional-dependencies]
 # Dependencias solo de desarrollo (≈ <scope>test</scope> en Maven):
 # hacen falta para correr los tests, no para usar la aplicación.
-# httpx2 lo usa el cliente de pruebas de FastAPI.
-dev = ["httpx2", "pytest>=8", "ruff>=0.17"]
+# httpx2 lo usa el cliente de pruebas de FastAPI; python-dotenv le permite a
+# uvicorn leer el archivo .env (--env-file).
+dev = ["httpx2", "pytest>=8", "python-dotenv", "ruff>=0.17"]
 
 # ─────────────────────────────────────────────────────────────────────────────
 # CONFIGURACIÓN DE HERRAMIENTAS

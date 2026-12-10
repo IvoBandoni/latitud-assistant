@@ -21,11 +21,20 @@
 
 """API HTTP de Latitud Assistant."""
 
-from fastapi import FastAPI
-from pydantic import BaseModel, Field
+import logging
+import os
+from functools import lru_cache
+from typing import Annotated
 
+from anthropic import AsyncAnthropic
+from fastapi import Depends, FastAPI, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+
+from latitud_assistant.assistant import Answer, AssistantError, ask
 from latitud_assistant.models import Event
 from latitud_assistant.review import Issue, review_class
+
+logger = logging.getLogger(__name__)
 
 # La aplicación. Las rutas se registran sobre este objeto
 # (≈ router := gin.Default() en Go).
@@ -51,6 +60,17 @@ class ReviewResponse(BaseModel):
     # Devolvemos {"issues": [...]} y no la lista suelta: así más adelante
     # se pueden sumar campos sin romper a quien ya usa la API.
     issues: list[Issue]
+
+
+class AskRequest(BaseModel):
+    """Una pregunta sobre cómo usar Latitud."""
+
+    # Saca los espacios de los extremos ANTES de validar: "   " cuenta como
+    # vacío y se rechaza.
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    # El máximo también cuida el gasto: pagamos por cada token que entra.
+    question: str = Field(min_length=1, max_length=500)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -82,3 +102,54 @@ def health() -> dict[str, str]:
 def review(request: ReviewRequest) -> ReviewResponse:
     """Revisa una clase con reglas fijas. No usa el LLM: no tiene costo."""
     return ReviewResponse(issues=review_class(request.events))
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# PREGUNTAS A CLAUDE
+# ─────────────────────────────────────────────────────────────────────────────
+UNAVAILABLE = "El asistente no está disponible en este momento."
+
+
+# @lru_cache guarda el resultado de la primera llamada y devuelve siempre el
+# mismo: un solo cliente para toda la aplicación (≈ un @Bean singleton).
+#
+# No le pasamos la clave: el SDK la lee solo de la variable de entorno
+# ANTHROPIC_API_KEY. Así nunca aparece escrita en el código.
+#
+# os.environ es un diccionario con las variables de entorno (≈ System.getenv).
+# .get() devuelve None si la clave no está; con [] tiraría KeyError.
+@lru_cache
+def get_client() -> AsyncAnthropic:
+    if not os.environ.get("ANTHROPIC_API_KEY"):
+        logger.error("Falta ANTHROPIC_API_KEY (ver .env.example)")
+        raise HTTPException(status_code=503, detail=UNAVAILABLE)
+    # Si en 30 segundos no contestó, cortamos (por defecto son 10 minutos).
+    return AsyncAnthropic(timeout=30.0)
+
+
+# ═══════════════════════════════════════════════════════════════════
+# ¿QUÉ HACE Depends?
+# ═══════════════════════════════════════════════════════════════════
+# Es la INYECCIÓN DE DEPENDENCIAS de FastAPI (≈ @Autowired). Antes de
+# ejecutar la ruta, llama a get_client() y nos pasa el resultado. En los
+# tests se reemplaza por el Claude simulado.
+#
+# Annotated[Tipo, extra] = "es de este Tipo, y además tené en cuenta esto".
+#
+# ⚠ Esta ruta GASTA SALDO y todavía no pide login ni tiene cupo. Está bien
+# mientras corra solo en tu máquina; hay que agregar las dos cosas antes de
+# publicarla.
+# ═══════════════════════════════════════════════════════════════════
+@app.post("/ask")
+async def ask_question(
+    request: AskRequest,
+    client: Annotated[AsyncAnthropic, Depends(get_client)],
+) -> Answer:
+    """Responde una pregunta de soporte sobre Latitud usando Claude."""
+    try:
+        return await ask(client, request.question)
+    except AssistantError as error:
+        # 503 = "el servicio no está disponible ahora". El motivo real (sin
+        # saldo, clave inválida...) queda en el log del servidor: a quien
+        # pregunta no le sirve, y no conviene mostrarlo hacia afuera.
+        raise HTTPException(status_code=503, detail=UNAVAILABLE) from error
