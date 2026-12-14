@@ -34,7 +34,9 @@ class FakeClaude:
         self.requests: list[dict] = []  # lo que nuestro código le mandó
         self.status = 200
         self.stop_reason = "end_turn"
-        self.text = json.dumps({"found": True, "answer": "Tocá el botón 🔗."})
+        self.text = json.dumps(
+            {"found": True, "answer": "Tocá el botón 🔗.", "sources": []}
+        )
         self.client = anthropic.AsyncAnthropic(
             api_key="clave-de-mentira",
             max_retries=0,  # que los tests de error no esperen reintentos

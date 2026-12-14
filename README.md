@@ -16,7 +16,8 @@ atlas for teachers. It will:
 | 1 | Project setup, rule-based class review, tests | ✅ |
 | 2 | FastAPI + first Claude call | ✅ |
 | 3 | Step-by-step guides of the video tutorials, with timestamps | ✅ |
-| 4–6 | Support RAG + evals | — |
+| 4 | `/ask` answers cite the exact moment of a video | ✅ |
+| 5–6 | Support RAG + evals | — |
 | 7 | MCP server + LLM class review | — |
 | 8 | Deploy | — |
 
@@ -42,7 +43,7 @@ uvicorn latitud_assistant.api:app --reload --env-file .env
 |----------|--------------|
 | `GET /health` | Liveness check |
 | `POST /review` | Rule-based review of a class's events (no LLM, no cost) |
-| `POST /ask` | Support question answered by Claude, with token usage and cost |
+| `POST /ask` | Support question answered by Claude, with links to video moments, token usage and cost |
 
 Before committing: `ruff format`, `ruff check`, `pytest`.
 
@@ -77,3 +78,16 @@ video: 8B7ncZ3Wa2w
 
 When a video is added or the app changes, update its guide: the assistant repeats what
 the guides say. `pytest` checks that every guide follows the format.
+
+All guides go in every `/ask` request (they are short). Claude cites a video id and the
+second of a step; the code keeps only citations that match a real step and builds the
+link itself, so a wrong citation is dropped instead of sending the teacher to the wrong
+moment:
+
+```json
+"sources": [{
+  "title": "Cómo crear tu primer curso en Latitud App",
+  "step": "En el panel, tocar el botón \"+\" de la fila de cursos, arriba a la izquierda.",
+  "url": "https://youtu.be/8B7ncZ3Wa2w?t=5"
+}]
+```

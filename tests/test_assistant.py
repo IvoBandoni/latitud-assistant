@@ -5,16 +5,31 @@
 # es sí o no, y se mide con las evaluaciones de la semana 6.
 
 import asyncio
+import json
 
 import pytest
 
-from latitud_assistant.assistant import AssistantError, ask
+from latitud_assistant.assistant import MAX_SOURCES, AssistantError, ask
+
+# Un paso real de la guía crear-curso.md: el "+" de la fila de cursos, en 0:05.
+CURSO = "8B7ncZ3Wa2w"
 
 
 def run_ask(fake_claude, question="¿Cómo comparto una clase?"):
     # Un test común no puede usar `await`. asyncio.run() ejecuta la función
     # async de principio a fin y devuelve su resultado.
     return asyncio.run(ask(fake_claude.client, question))
+
+
+def cite(fake_claude, *sources, found=True):
+    # *sources junta todos los argumentos sueltos en una tupla (≈ varargs).
+    fake_claude.text = json.dumps(
+        {
+            "found": found,
+            "answer": "Tocá el +.",
+            "sources": [{"video_id": v, "seconds": s} for v, s in sources],
+        }
+    )
 
 
 def test_ask_devuelve_la_respuesta(fake_claude):
@@ -35,6 +50,64 @@ def test_ask_manda_la_pregunta_y_la_guia(fake_claude):
     [request] = fake_claude.requests
     assert request["messages"] == [{"role": "user", "content": "¿Cómo creo un curso?"}]
     assert "COMPARTIR UNA CLASE" in request["system"]
+    # Las guías de los videos, con el segundo de cada paso.
+    assert f'<video id="{CURSO}"' in request["system"]
+    assert '[5] En el panel, tocar el botón "+"' in request["system"]
+
+
+def test_ask_pide_las_citas_en_el_esquema(fake_claude):
+    run_ask(fake_claude)
+    [request] = fake_claude.requests
+    schema = request["output_config"]["format"]["schema"]
+    assert "sources" in schema["required"]
+    # La API exige additionalProperties: false también en el objeto anidado.
+    [source] = schema["$defs"].values()
+    assert source["additionalProperties"] is False
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# CITAS
+# ─────────────────────────────────────────────────────────────────────────────
+def test_cita_valida_arma_el_enlace(fake_claude):
+    cite(fake_claude, (CURSO, 5))
+    [source] = run_ask(fake_claude).sources
+    assert source.url == f"https://youtu.be/{CURSO}?t=5"
+    assert source.title == "Cómo crear tu primer curso en Latitud App"
+    assert "fila de cursos" in source.step
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        (CURSO, 7),  # el video existe, pero en 0:07 no empieza ningún paso
+        ("xxxxxxxxxxx", 5),  # un video que no es de Latitud
+    ],
+)
+def test_cita_invalida_se_descarta_sin_fallar(fake_claude, bad):
+    cite(fake_claude, bad, (CURSO, 5))
+    answer = run_ask(fake_claude)
+    assert answer.answer == "Tocá el +."  # la respuesta llega igual
+    assert [s.url for s in answer.sources] == [f"https://youtu.be/{CURSO}?t=5"]
+
+
+def test_citas_repetidas_y_de_mas(fake_claude):
+    cite(fake_claude, (CURSO, 5), (CURSO, 5), (CURSO, 4), (CURSO, 6), (CURSO, 13))
+    urls = [s.url for s in run_ask(fake_claude).sources]
+    assert len(urls) == MAX_SOURCES
+    assert len(set(urls)) == len(urls)  # ninguna repetida
+    assert urls[0].endswith("?t=5")  # respeta el orden de Claude
+
+
+def test_dos_pasos_en_el_mismo_segundo_muestra_el_primero(fake_claude):
+    # En plan-docente.md, 0:06 es la pantalla "Planes" y también el Plan Free.
+    cite(fake_claude, ("Vw8vt7ABJ-M", 6))
+    [source] = run_ask(fake_claude).sources
+    assert source.step.startswith('Se abre la pantalla "Planes"')
+
+
+def test_sin_respuesta_no_hay_citas(fake_claude):
+    cite(fake_claude, (CURSO, 5), found=False)
+    assert run_ask(fake_claude).sources == ()
 
 
 # 400 = sin saldo, 401 = clave inválida, 429 = demasiados pedidos, 500 = caída.

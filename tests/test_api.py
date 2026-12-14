@@ -10,6 +10,8 @@
 # Probamos lo propio de la API: códigos HTTP, forma del JSON y validación.
 # ═══════════════════════════════════════════════════════════════════
 
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -97,7 +99,23 @@ def test_ask(claude):
     body = response.json()
     assert body["answer"] == "Tocá el botón 🔗."
     assert body["found"] is True
+    assert body["sources"] == []
     assert body["cost_usd"] == pytest.approx(0.0002)
+
+
+def test_ask_devuelve_las_citas_como_json(claude):
+    claude.text = json.dumps(
+        {
+            "found": True,
+            "answer": "Tocá el +.",
+            "sources": [{"video_id": "8B7ncZ3Wa2w", "seconds": 5}],
+        }
+    )
+    response = client.post("/ask", json={"question": "¿Cómo creo un curso?"})
+    [source] = response.json()["sources"]
+    # Solo lo que le sirve a quien pregunta: título, paso y enlace.
+    assert set(source) == {"title", "step", "url"}
+    assert source["url"] == "https://youtu.be/8B7ncZ3Wa2w?t=5"
 
 
 @pytest.mark.parametrize("question", ["", "   ", "a" * 501])
