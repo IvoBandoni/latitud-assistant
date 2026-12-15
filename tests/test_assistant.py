@@ -39,20 +39,65 @@ def test_ask_devuelve_la_respuesta(fake_claude):
 
 
 def test_ask_calcula_el_costo(fake_claude):
-    # 1000 de entrada × 0,10/millón + 200 de salida × 0,50/millón = 0,0002.
+    # Sonnet: 1000 de entrada × 2/millón + 200 de salida × 10/millón = 0,004.
     # approx() compara con tolerancia: los decimales en binario no son
     # exactos (0.1 + 0.2 != 0.3, igual que con double en Java).
-    assert run_ask(fake_claude).cost_usd == pytest.approx(0.0002)
+    assert run_ask(fake_claude).cost_usd == pytest.approx(0.004)
+
+
+def test_ask_cobra_el_cache_mas_barato(fake_claude):
+    fake_claude.usage = {
+        "input_tokens": 30,
+        "output_tokens": 200,
+        "cache_read_input_tokens": 5000,
+        "cache_creation_input_tokens": 0,
+    }
+    answer = run_ask(fake_claude)
+    assert answer.cache_read_tokens == 5000
+    # 30 × 2 + 200 × 10 + 5000 × 0,10 = 2560 por millón.
+    assert answer.cost_usd == pytest.approx(0.00256)
+
+
+def test_ask_cobra_al_precio_del_que_respondio(fake_claude):
+    # La evaluación con Haiku: la cuenta va con los precios de Haiku.
+    fake_claude.model = "claude-haiku-5-5"
+    answer = asyncio.run(ask(fake_claude.client, "hola", "claude-haiku-5-5"))
+    assert answer.cost_usd == pytest.approx(0.0002)
 
 
 def test_ask_manda_la_pregunta_y_la_guia(fake_claude):
     run_ask(fake_claude, "¿Cómo creo un curso?")
     [request] = fake_claude.requests
     assert request["messages"] == [{"role": "user", "content": "¿Cómo creo un curso?"}]
-    assert "COMPARTIR UNA CLASE" in request["system"]
+    [system] = request["system"]
+    assert "COMPARTIR UNA CLASE" in system["text"]
     # Las guías de los videos, con el segundo de cada paso.
-    assert f'<video id="{CURSO}"' in request["system"]
-    assert '[5] En el panel, tocar el botón "+"' in request["system"]
+    assert f'<video id="{CURSO}"' in system["text"]
+    assert '[5] En el panel, tocar el botón "+"' in system["text"]
+
+
+def test_ask_marca_el_prompt_para_el_cache(fake_claude):
+    run_ask(fake_claude, "¿Cómo creo un curso?")
+    [request] = fake_claude.requests
+    [system] = request["system"]
+    assert system["cache_control"] == {"type": "ephemeral"}
+    # La pregunta va DESPUÉS de la marca: si estuviera adentro, cada pregunta
+    # sería un prompt distinto y el caché nunca acertaría.
+    assert "¿Cómo creo un curso?" not in system["text"]
+
+
+def test_ask_pide_modelo_de_respaldo_para_sonnet(fake_claude):
+    run_ask(fake_claude)
+    [request] = fake_claude.requests
+    assert request["fallbacks"] == [{"model": "claude-sonnet-5"}]
+
+
+def test_ask_no_pide_respaldo_para_haiku(fake_claude):
+    # Haiku no tiene respaldo: mandarle `fallbacks` daría un 400.
+    fake_claude.model = "claude-haiku-5-5"
+    asyncio.run(ask(fake_claude.client, "hola", "claude-haiku-5-5"))
+    [request] = fake_claude.requests
+    assert "fallbacks" not in request
 
 
 def test_ask_pide_las_citas_en_el_esquema(fake_claude):

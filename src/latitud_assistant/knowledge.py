@@ -3,8 +3,8 @@
 # Lo que el asistente sabe HOY sobre cómo se usa Latitud: un resumen corto
 # escrito a mano, que viaja entero en cada pregunta.
 #
-# Es provisorio. En las semanas 3 a 5 lo reemplazan las guías de los videos
-# de YouTube, y el RAG va a elegir qué parte mandar según la pregunta.
+# Va junto con las guías de los videos (video_guides/). Cubre lo que los
+# videos no muestran: acceso, cuenta, planes, compartir, presentar.
 #
 # Los nombres de los botones están copiados de la app. Si cambian en
 # Latitud hay que cambiarlos acá: el asistente repite lo que dice este
@@ -18,6 +18,20 @@ LATITUD_GUIDE = """\
 Latitud es un atlas histórico interactivo para docentes. El contenido se
 organiza en Cursos, que contienen Clases, que contienen Eventos ubicados en
 un mapa.
+
+ACCESO: Latitud se usa desde el navegador, entrando a app.latitudapp.com. No
+hace falta instalar nada, y se puede abrir desde la computadora o desde el
+navegador del celular. Necesita conexión a internet: sin internet no funciona.
+Por ahora no hay una aplicación para descargar en las tiendas.
+
+SOPORTE: por mail a ivobandoni0@gmail.com (aparece al pie del perfil) o por
+WhatsApp al 2324501357.
+
+CONTRASEÑA OLVIDADA: por ahora no existe la opción de recuperar la
+contraseña. Hay que escribir a soporte por mail o WhatsApp. Hasta que exista
+esa opción, soporte da de baja la cuenta para que el docente pueda
+registrarse de nuevo. Atención: al dar de baja la cuenta se pierde todo lo
+que tenía (cursos, clases y eventos).
 
 PANEL DE EVENTOS: se abre tocando la barra de abajo del mapa, la que dice
 cuántos eventos hay. Tiene la fila de cursos, la fila de clases y la lista de
@@ -46,8 +60,8 @@ derecha del mapa. Después hay dos formas de ubicar el evento:
   ubicación".
 "Cancelar" sale sin crear nada. El formulario pide nombre, fecha, era y tipo.
 Son opcionales el curso y la clase, la descripción, la fuente externa (un
-enlace, por ejemplo a Wikipedia o YouTube) y la imagen. Se termina con
-"Crear evento".
+enlace, por ejemplo a Wikipedia o YouTube) y la imagen. Cada evento tiene
+una sola imagen: no se pueden agregar varias. Se termina con "Crear evento".
 
 EDITAR O ELIMINAR UN EVENTO: tocar el evento en el mapa o en la lista del
 panel para abrir su ficha. Arriba a la derecha de la ficha, el lápiz ✎ abre
@@ -70,4 +84,8 @@ eventos ilimitados. El Plan Docente no tiene límite de cursos ni de clases.
 Los planes se ven en el perfil, en "Ver planes". Para suscribirse al Plan
 Docente se toca "Contratar", y el pago se hace en Mercado Pago. El Plan
 Institucional se pide con el botón "Contactar".
+
+CANCELAR LA SUSCRIPCIÓN: quien tiene el Plan Docente ve en su perfil el
+enlace "Cancelar suscripción →". Abre la página de suscripciones de Mercado
+Pago, y ahí se cancela. Para dudas sobre un cobro, escribir a soporte.
 """

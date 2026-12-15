@@ -34,6 +34,8 @@ class FakeClaude:
         self.requests: list[dict] = []  # lo que nuestro código le mandó
         self.status = 200
         self.stop_reason = "end_turn"
+        self.model = "claude-sonnet-5-5"  # el que dice la API que respondió
+        self.usage = {"input_tokens": 1000, "output_tokens": 200}
         self.text = json.dumps(
             {"found": True, "answer": "Tocá el botón 🔗.", "sources": []}
         )
@@ -56,7 +58,7 @@ class FakeClaude:
                 "id": "msg_test",
                 "type": "message",
                 "role": "assistant",
-                "model": "claude-haiku-5-5",
+                "model": self.model,
                 "stop_reason": self.stop_reason,
                 "stop_sequence": None,
                 # Un bloque de pensamiento antes del texto, como puede
@@ -65,7 +67,7 @@ class FakeClaude:
                     {"type": "thinking", "thinking": "", "signature": "x"},
                     {"type": "text", "text": self.text},
                 ],
-                "usage": {"input_tokens": 1000, "output_tokens": 200},
+                "usage": self.usage,
             },
         )
 

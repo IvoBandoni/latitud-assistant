@@ -100,7 +100,7 @@ def test_ask(claude):
     assert body["answer"] == "Tocá el botón 🔗."
     assert body["found"] is True
     assert body["sources"] == []
-    assert body["cost_usd"] == pytest.approx(0.0002)
+    assert body["cost_usd"] == pytest.approx(0.004)
 
 
 def test_ask_devuelve_las_citas_como_json(claude):
@@ -113,8 +113,7 @@ def test_ask_devuelve_las_citas_como_json(claude):
     )
     response = client.post("/ask", json={"question": "¿Cómo creo un curso?"})
     [source] = response.json()["sources"]
-    # Solo lo que le sirve a quien pregunta: título, paso y enlace.
-    assert set(source) == {"title", "step", "url"}
+    assert set(source) == {"video_id", "title", "step", "url"}
     assert source["url"] == "https://youtu.be/8B7ncZ3Wa2w?t=5"
 
 

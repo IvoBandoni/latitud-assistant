@@ -39,18 +39,44 @@ GUIDES = load_guides()
 # ─────────────────────────────────────────────────────────────────────────────
 # CONFIGURACIÓN DEL MODELO
 # ─────────────────────────────────────────────────────────────────────────────
-# Haiku es el modelo más barato. En la semana 6 las evaluaciones van a decir
-# si responde bien o si conviene pagar uno más grande.
-MODEL = "claude-haiku-5-5"
+# Sonnet. En las evaluaciones de la semana 6 pasó 95 de 99 casos contra 87
+# de Haiku, sobre todo por responder mejor el texto. Cuesta unas 20 veces más
+# por pregunta; se ofrece con el Plan Institucional, que lo cubre.
+MODEL = "claude-sonnet-5-5"
 
-# Precio en USD por MILLÓN de tokens. Van junto al modelo porque cambian
-# juntos: https://platform.claude.com/docs/en/about-claude/pricing
-# (el guion bajo en 1_000_000 es solo para leer mejor el número, como en Java)
-INPUT_PRICE = 0.10 / 1_000_000
-OUTPUT_PRICE = 0.50 / 1_000_000
+# Si Sonnet 5.5 se niega a responder (sus filtros de seguridad pueden
+# confundir una pregunta de historia sobre una guerra con algo peligroso),
+# la API reintenta en el mismo pedido con este modelo. Sin esto, el docente
+# recibiría un error.
+FALLBACKS = {"claude-sonnet-5-5": "claude-sonnet-5"}
+
+
+@dataclass(frozen=True)
+class Prices:
+    """USD por MILLÓN de tokens de un modelo."""
+
+    input: float
+    output: float
+    cache_write: float  # escribir el prompt en el caché: 1,25 × la entrada
+    cache_read: float  # leerlo del caché: mucho más barato que la entrada
+
+
+# Van junto a los modelos porque cambian juntos:
+# https://platform.claude.com/docs/en/about-claude/pricing
+PRICES = {
+    "claude-sonnet-5-5": Prices(
+        input=2.00, output=10.00, cache_write=2.50, cache_read=0.10
+    ),
+    "claude-sonnet-5": Prices(
+        input=2.00, output=10.00, cache_write=2.50, cache_read=0.20
+    ),
+    "claude-haiku-5-5": Prices(
+        input=0.10, output=0.50, cache_write=0.125, cache_read=0.01
+    ),
+}
 
 # El modelo a veces "piensa" antes de contestar, y eso también cuenta acá.
-# Con 2000 sobra lugar, y una respuesta nunca genera más de USD 0,001.
+# Con 2000 sobra lugar, y una respuesta nunca genera más de USD 0,02.
 MAX_TOKENS = 2000
 
 # Como mucho, cuántos momentos de video se devuelven por respuesta.
@@ -93,7 +119,12 @@ Reglas:
 - Si no alcanza para responder, poné found en false y decí en una frase que
   no tenés esa información.
 - Si preguntan algo que no es sobre cómo usar Latitud, también poné found en
-  false y aclará que solo ayudás con el uso de la aplicación.
+  false y aclará que solo ayudás con el uso de la aplicación. Si es una
+  pregunta de historia (qué pasó, cuándo, quién), no la respondas, pero
+  ofrecé explicarle cómo cargar ese tema en el mapa como evento.
+- Preguntar cómo encontrar, buscar o cargar un lugar o un hecho en el mapa
+  SÍ es una pregunta sobre la aplicación, aunque nombre un hecho histórico:
+  respondela con los pasos.
 - Escribí en español rioplatense, claro y breve, sin formato Markdown.
 - Si la guía y un video no coinciden, hacé caso a la guía: algunos videos son
   de una versión anterior de la aplicación.
@@ -150,6 +181,7 @@ class _ClaudeOutput(BaseModel):
 class Source:
     """Un momento de un video que muestra lo que explica la respuesta."""
 
+    video_id: str
     title: str  # el título del video
     step: str  # lo que se ve en ese momento
     url: str  # el enlace que abre el video en ese segundo
@@ -162,9 +194,31 @@ class Answer:
     answer: str
     found: bool  # False = la guía no tenía la información
     sources: tuple[Source, ...]
-    input_tokens: int
+    model: str  # el que respondió de verdad (lo dice la API, no nuestra config)
+    input_tokens: int  # los que NO salieron del caché
     output_tokens: int
+    cache_read_tokens: int  # el prompt fijo, leído del caché
+    cache_write_tokens: int  # el prompt fijo, guardado en el caché
     cost_usd: float
+
+
+def cost(
+    model: str,
+    input_tokens: int,
+    output_tokens: int,
+    cache_read_tokens: int = 0,
+    cache_write_tokens: int = 0,
+) -> float:
+    """Lo que cuesta un pedido, en USD."""
+    p = PRICES[model]
+    total = (
+        input_tokens * p.input
+        + output_tokens * p.output
+        + cache_read_tokens * p.cache_read
+        + cache_write_tokens * p.cache_write
+    )
+    # (el guion bajo en 1_000_000 es solo para leer mejor el número, como en Java)
+    return total / 1_000_000
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -228,7 +282,14 @@ def _resolve_sources(cited: list[_ClaudeSource]) -> tuple[Source, ...]:
             logger.warning("Cita a un paso que no existe: %s en %ss", *key)
             continue
         guide, step = found
-        sources.append(Source(title=guide.title, step=step.text, url=guide.url(step)))
+        sources.append(
+            Source(
+                video_id=guide.video_id,
+                title=guide.title,
+                step=step.text,
+                url=guide.url(step),
+            )
+        )
     # [:n] se queda con los primeros n (≈ subList(0, n), sin fallar si hay menos).
     return tuple(sources[:MAX_SOURCES])
 
@@ -253,15 +314,49 @@ def _resolve_sources(cited: list[_ClaudeSource]) -> tuple[Source, ...]:
 # ⚠ Llamar a una función async sin await NO la ejecuta: devuelve una
 # "corrutina" pendiente. Es el error más común al empezar.
 # ═══════════════════════════════════════════════════════════════════
-async def ask(client: anthropic.AsyncAnthropic, question: str) -> Answer:
+async def ask(
+    client: anthropic.AsyncAnthropic, question: str, model: str = MODEL
+) -> Answer:
     """Responde una pregunta de soporte. Tira AssistantError si no puede."""
     # El cliente llega como PARÁMETRO en vez de crearse acá (inyección de
     # dependencias): en los tests pasamos uno simulado, que no gasta saldo.
+    # `model` también: la API usa siempre MODEL, y las evals lo cambian para
+    # comparar modelos sin tocar este archivo.
+    #
+    # El modelo de respaldo es una función "beta" de la API: por eso
+    # client.beta.messages y el permiso en `betas`. Un modelo sin respaldo
+    # (Haiku) no puede recibir `fallbacks`: la API respondería 400.
+    extra: dict = {}
+    if model in FALLBACKS:
+        extra = {
+            "betas": ["server-side-fallback-2026-07-01"],
+            "fallbacks": [{"model": FALLBACKS[model]}],
+        }
     try:
-        response = await client.messages.create(
-            model=MODEL,
+        response = await client.beta.messages.create(
+            model=model,
             max_tokens=MAX_TOKENS,
-            system=SYSTEM_PROMPT,
+            # ═══════════════════════════════════════════════════════════
+            # ¿QUÉ ES EL CACHÉ DE PROMPTS?
+            # ═══════════════════════════════════════════════════════════
+            # El prompt (reglas + guía + videos, ~5300 tokens) es igual en
+            # todas las preguntas. La marca cache_control le dice a la API
+            # "guardá todo hasta acá": durante 5 minutos, las preguntas
+            # siguientes leen esa parte del caché a USD 0,10 el millón en vez
+            # de 2,00. Guardarlo cuesta 1,25 × la entrada, así que conviene
+            # desde que dos preguntas caen dentro de los 5 minutos.
+            #
+            # Coincide BYTE por BYTE desde el principio: si SYSTEM_PROMPT
+            # cambiara en cada pedido (una fecha, un nombre), nunca habría
+            # acierto. Por eso la pregunta va después, en `messages`.
+            # ═══════════════════════════════════════════════════════════
+            system=[
+                {
+                    "type": "text",
+                    "text": SYSTEM_PROMPT,
+                    "cache_control": {"type": "ephemeral"},
+                }
+            ],
             messages=[{"role": "user", "content": question}],
             output_config={
                 "effort": "low",  # pensar poco: son preguntas simples
@@ -270,6 +365,7 @@ async def ask(client: anthropic.AsyncAnthropic, question: str) -> Answer:
                     "schema": _ClaudeOutput.model_json_schema(),
                 },
             },
+            **extra,  # ** desarma el diccionario en argumentos con nombre
         )
     # Los `except` se prueban en orden, del más específico al más general,
     # como los catch de Java. Los reintentos no los escribimos nosotros: el
@@ -285,7 +381,8 @@ async def ask(client: anthropic.AsyncAnthropic, question: str) -> Answer:
         raise AssistantError("No se pudo llamar a Claude") from error
 
     # stop_reason dice por qué terminó. "end_turn" es lo normal. Con
-    # "max_tokens" el JSON quedó cortado, y con "refusal" el modelo se negó.
+    # "max_tokens" el JSON quedó cortado, y con "refusal" se negaron el
+    # modelo y también el de respaldo.
     if response.stop_reason != "end_turn":
         logger.error("Respuesta incompleta: stop_reason=%s", response.stop_reason)
         raise AssistantError("Claude no completó la respuesta")
@@ -300,12 +397,22 @@ async def ask(client: anthropic.AsyncAnthropic, question: str) -> Answer:
         raise AssistantError("Claude devolvió un formato inesperado") from error
 
     usage = response.usage
+    # `or 0`: los campos del caché pueden venir en None si no se usó.
+    tokens = {
+        "input_tokens": usage.input_tokens,
+        "output_tokens": usage.output_tokens,
+        "cache_read_tokens": usage.cache_read_input_tokens or 0,
+        "cache_write_tokens": usage.cache_creation_input_tokens or 0,
+    }
+    if response.model != model:
+        logger.warning("Respondió el modelo de respaldo: %s", response.model)
     return Answer(
         answer=output.answer,
         found=output.found,
         # Si no encontró la respuesta, un video no puede mostrarla.
         sources=_resolve_sources(output.sources) if output.found else (),
-        input_tokens=usage.input_tokens,
-        output_tokens=usage.output_tokens,
-        cost_usd=usage.input_tokens * INPUT_PRICE + usage.output_tokens * OUTPUT_PRICE,
+        model=response.model,
+        # Con el respaldo, aproxima: cobra al precio del que respondió.
+        cost_usd=cost(response.model, **tokens),
+        **tokens,
     )

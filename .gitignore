@@ -4,3 +4,6 @@ __pycache__/
 *.egg-info/
 .pytest_cache/
 .env
+
+# Resultados de las evals: se regeneran con python -m evals.ask.run
+evals/ask/results/

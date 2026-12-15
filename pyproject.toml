@@ -80,8 +80,11 @@ where = ["src"]
 latitud_assistant = ["video_guides/*.md"]
 
 # pytest lee su configuración de esta sección: los tests están en tests/.
+# pythonpath = ["."] deja importar evals/ desde los tests (las evals no son
+# parte del paquete que se instala).
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 
 # ═══════════════════════════════════════════════════════════════════
 # ¿QUÉ ES RUFF?
