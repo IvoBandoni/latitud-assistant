@@ -35,14 +35,8 @@ import anthropic
 from dotenv import load_dotenv
 
 from evals.ask.grading import Case, JudgeError, grade, judge, load_cases, points
-from latitud_assistant.assistant import (
-    MODEL,
-    PRICES,
-    SYSTEM_PROMPT,
-    AssistantError,
-    ask,
-    cost,
-)
+from latitud_assistant.assistant import SYSTEM_PROMPT, ask
+from latitud_assistant.claude import MODEL, PRICES, AssistantError, cost
 
 HERE = Path(__file__).parent
 RESULTS = HERE / "results"

@@ -19,11 +19,16 @@
 """Preguntas de soporte sobre Latitud respondidas por Claude."""
 
 import logging
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
 import anthropic
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict
 
+# AssistantError no se usa acá, pero api.py y los tests lo importan desde
+# este módulo: quien llama a ask() no tiene por qué saber de claude.py.
+# El comentario noqa del final le avisa a ruff que ese import "sin usar" es a
+# propósito.
+from latitud_assistant.claude import MODEL, AssistantError, call_structured  # noqa: F401
 from latitud_assistant.guides import Guide, Step, load_guides
 from latitud_assistant.knowledge import LATITUD_GUIDE
 
@@ -37,44 +42,10 @@ logger = logging.getLogger(__name__)
 GUIDES = load_guides()
 
 # ─────────────────────────────────────────────────────────────────────────────
-# CONFIGURACIÓN DEL MODELO
+# LÍMITES
 # ─────────────────────────────────────────────────────────────────────────────
-# Sonnet. En las evaluaciones de la semana 6 pasó 95 de 99 casos contra 87
-# de Haiku, sobre todo por responder mejor el texto. Cuesta unas 20 veces más
-# por pregunta; se ofrece con el Plan Institucional, que lo cubre.
-MODEL = "claude-sonnet-5-5"
-
-# Si Sonnet 5.5 se niega a responder (sus filtros de seguridad pueden
-# confundir una pregunta de historia sobre una guerra con algo peligroso),
-# la API reintenta en el mismo pedido con este modelo. Sin esto, el docente
-# recibiría un error.
-FALLBACKS = {"claude-sonnet-5-5": "claude-sonnet-5"}
-
-
-@dataclass(frozen=True)
-class Prices:
-    """USD por MILLÓN de tokens de un modelo."""
-
-    input: float
-    output: float
-    cache_write: float  # escribir el prompt en el caché: 1,25 × la entrada
-    cache_read: float  # leerlo del caché: mucho más barato que la entrada
-
-
-# Van junto a los modelos porque cambian juntos:
-# https://platform.claude.com/docs/en/about-claude/pricing
-PRICES = {
-    "claude-sonnet-5-5": Prices(
-        input=2.00, output=10.00, cache_write=2.50, cache_read=0.10
-    ),
-    "claude-sonnet-5": Prices(
-        input=2.00, output=10.00, cache_write=2.50, cache_read=0.20
-    ),
-    "claude-haiku-5-5": Prices(
-        input=0.10, output=0.50, cache_write=0.125, cache_read=0.01
-    ),
-}
-
+# (El modelo, sus precios y el costo están en claude.py.)
+#
 # El modelo a veces "piensa" antes de contestar, y eso también cuenta acá.
 # Con 2000 sobra lugar, y una respuesta nunca genera más de USD 0,02.
 MAX_TOKENS = 2000
@@ -202,41 +173,6 @@ class Answer:
     cost_usd: float
 
 
-def cost(
-    model: str,
-    input_tokens: int,
-    output_tokens: int,
-    cache_read_tokens: int = 0,
-    cache_write_tokens: int = 0,
-) -> float:
-    """Lo que cuesta un pedido, en USD."""
-    p = PRICES[model]
-    total = (
-        input_tokens * p.input
-        + output_tokens * p.output
-        + cache_read_tokens * p.cache_read
-        + cache_write_tokens * p.cache_write
-    )
-    # (el guion bajo en 1_000_000 es solo para leer mejor el número, como en Java)
-    return total / 1_000_000
-
-
-# ═══════════════════════════════════════════════════════════════════
-# ¿POR QUÉ UNA EXCEPCIÓN PROPIA?
-# ═══════════════════════════════════════════════════════════════════
-# Pueden fallar muchas cosas: sin saldo, clave inválida, sin internet,
-# respuesta cortada... A quien llama a ask() le alcanza con saber "no se
-# pudo responder". Así api.py no necesita conocer los errores de Anthropic.
-#
-# Crear una excepción es heredar de Exception. Con el docstring alcanza: no
-# necesita más código adentro.
-#
-# En Python no hay checked exceptions: ninguna función declara `throws`.
-# ═══════════════════════════════════════════════════════════════════
-class AssistantError(Exception):
-    """El asistente no pudo responder."""
-
-
 # ─────────────────────────────────────────────────────────────────────────────
 # CITAS
 # ─────────────────────────────────────────────────────────────────────────────
@@ -322,97 +258,25 @@ async def ask(
     # dependencias): en los tests pasamos uno simulado, que no gasta saldo.
     # `model` también: la API usa siempre MODEL, y las evals lo cambian para
     # comparar modelos sin tocar este archivo.
-    #
-    # El modelo de respaldo es una función "beta" de la API: por eso
-    # client.beta.messages y el permiso en `betas`. Un modelo sin respaldo
-    # (Haiku) no puede recibir `fallbacks`: la API respondería 400.
-    extra: dict = {}
-    if model in FALLBACKS:
-        extra = {
-            "betas": ["server-side-fallback-2026-07-01"],
-            "fallbacks": [{"model": FALLBACKS[model]}],
-        }
-    try:
-        response = await client.beta.messages.create(
-            model=model,
-            max_tokens=MAX_TOKENS,
-            # ═══════════════════════════════════════════════════════════
-            # ¿QUÉ ES EL CACHÉ DE PROMPTS?
-            # ═══════════════════════════════════════════════════════════
-            # El prompt (reglas + guía + videos, ~5300 tokens) es igual en
-            # todas las preguntas. La marca cache_control le dice a la API
-            # "guardá todo hasta acá": durante 5 minutos, las preguntas
-            # siguientes leen esa parte del caché a USD 0,10 el millón en vez
-            # de 2,00. Guardarlo cuesta 1,25 × la entrada, así que conviene
-            # desde que dos preguntas caen dentro de los 5 minutos.
-            #
-            # Coincide BYTE por BYTE desde el principio: si SYSTEM_PROMPT
-            # cambiara en cada pedido (una fecha, un nombre), nunca habría
-            # acierto. Por eso la pregunta va después, en `messages`.
-            # ═══════════════════════════════════════════════════════════
-            system=[
-                {
-                    "type": "text",
-                    "text": SYSTEM_PROMPT,
-                    "cache_control": {"type": "ephemeral"},
-                }
-            ],
-            messages=[{"role": "user", "content": question}],
-            output_config={
-                "effort": "low",  # pensar poco: son preguntas simples
-                "format": {
-                    "type": "json_schema",
-                    "schema": _ClaudeOutput.model_json_schema(),
-                },
-            },
-            **extra,  # ** desarma el diccionario en argumentos con nombre
-        )
-    # Los `except` se prueban en orden, del más específico al más general,
-    # como los catch de Java. Los reintentos no los escribimos nosotros: el
-    # SDK ya reintenta solo los errores pasajeros.
-    except anthropic.APIStatusError as error:
-        # La API contestó con un error: sin saldo, clave inválida, límite...
-        logger.error("Claude respondió %s: %s", error.status_code, error.message)
-        # `from error` conserva la causa original (≈ new X("...", cause)).
-        raise AssistantError("Claude devolvió un error") from error
-    except anthropic.AnthropicError as error:
-        # Ni siquiera hubo respuesta: sin conexión, tardó demasiado...
-        logger.error("No se pudo llamar a Claude: %s", error)
-        raise AssistantError("No se pudo llamar a Claude") from error
-
-    # stop_reason dice por qué terminó. "end_turn" es lo normal. Con
-    # "max_tokens" el JSON quedó cortado, y con "refusal" se negaron el
-    # modelo y también el de respaldo.
-    if response.stop_reason != "end_turn":
-        logger.error("Respuesta incompleta: stop_reason=%s", response.stop_reason)
-        raise AssistantError("Claude no completó la respuesta")
-
-    # `content` es una lista de bloques: puede haber uno de "pensamiento"
-    # antes del texto, así que no sirve tomar content[0] a ciegas.
-    text = "".join(block.text for block in response.content if block.type == "text")
-    try:
-        output = _ClaudeOutput.model_validate_json(text)
-    except ValidationError as error:
-        logger.error("Claude devolvió un JSON inesperado: %s", error)
-        raise AssistantError("Claude devolvió un formato inesperado") from error
-
-    usage = response.usage
-    # `or 0`: los campos del caché pueden venir en None si no se usó.
-    tokens = {
-        "input_tokens": usage.input_tokens,
-        "output_tokens": usage.output_tokens,
-        "cache_read_tokens": usage.cache_read_input_tokens or 0,
-        "cache_write_tokens": usage.cache_creation_input_tokens or 0,
-    }
-    if response.model != model:
-        logger.warning("Respondió el modelo de respaldo: %s", response.model)
+    # El prompt (reglas + guía + videos, ~5300 tokens) es igual en todas las
+    # preguntas: va con caché (ver claude.py). Conviene desde que dos
+    # preguntas caen dentro de los 5 minutos.
+    output, usage = await call_structured(
+        client,
+        system=SYSTEM_PROMPT,
+        user=question,
+        output_type=_ClaudeOutput,
+        model=model,
+        max_tokens=MAX_TOKENS,
+        effort="low",  # pensar poco: son preguntas simples
+        cache=True,
+    )
     return Answer(
         answer=output.answer,
         found=output.found,
         # Si no encontró la respuesta, un video no puede mostrarla.
         sources=_resolve_sources(output.sources) if output.found else (),
-        model=response.model,
-        # Con el respaldo, aproxima: cobra al precio del que respondió.
-        cost_usd=cost(response.model, **tokens),
-        **tokens,
+        # asdict() convierte el dataclass en diccionario, y ** lo desarma en
+        # model=..., input_tokens=..., cost_usd=...
+        **asdict(usage),
     )
