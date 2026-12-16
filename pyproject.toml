@@ -60,6 +60,7 @@ dependencies = [
     "uvicorn>=0.30",   # servidor que la ejecuta (≈ el Tomcat de Spring Boot)
     "mcp>=2.3",        # SDK oficial de MCP: el servidor de herramientas para Claude
     "httpx2",          # cliente HTTP: el servidor MCP lee las clases de Latitud
+    "python-dotenv",   # lee el archivo .env (la clave de Anthropic)
 ]
 
 # Comandos que quedan instalados con `pip install -e .`: escribir
@@ -70,10 +71,9 @@ latitud-mcp = "latitud_assistant.mcp_server:main"
 [project.optional-dependencies]
 # Dependencias solo de desarrollo (≈ <scope>test</scope> en Maven):
 # hacen falta para correr los tests, no para usar la aplicación.
-# python-dotenv le permite a uvicorn leer el archivo .env (--env-file).
-# (httpx2, que también usa el cliente de pruebas de FastAPI, ya es dependencia
-# principal.)
-dev = ["pytest>=8", "python-dotenv", "ruff>=0.17"]
+# (httpx2 y python-dotenv también se usan acá, para los tests y para que
+# uvicorn lea el .env, pero ya son dependencias principales.)
+dev = ["pytest>=8", "ruff>=0.17"]
 
 # ─────────────────────────────────────────────────────────────────────────────
 # CONFIGURACIÓN DE HERRAMIENTAS

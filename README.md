@@ -19,7 +19,7 @@ atlas for teachers. It will:
 | 4 | `/ask` answers cite the exact moment of a video | ✅ |
 | 5 | Support RAG | Skipped: the guides fit whole in the prompt ([why](#why-no-rag-yet)) |
 | 6 | Evals: 33 cases, model choice, prompt caching | ✅ |
-| 7 | MCP server + LLM class review | — |
+| 7 | MCP server + LLM class review | ✅ (demo video pending) |
 | 8 | Deploy | — |
 
 ## Run locally
@@ -49,11 +49,44 @@ uvicorn latitud_assistant.api:app --reload --env-file .env
 
 Before committing: `ruff format`, `ruff check`, `pytest`.
 
+## MCP server
+
+`latitud-mcp` exposes two tools to Claude Code, Claude Desktop or any MCP client:
+
+| Tool | What it does |
+|------|--------------|
+| `buscar_ayuda(pregunta)` | Same as `/ask`: how to use Latitud, with links to the exact moment of each video |
+| `revisar_clase(link \| eventos, nombre_clase?)` | Same as `/review/content`. Takes the class's share link (`https://app.latitudapp.com/share/...`) or its events as JSON |
+
+With a share link, the server takes only the token and reads the class from the
+public, read-only `GET /api/share/:token` of the Latitud API, so it needs no
+Latitud credentials. It never requests the host in the link.
+
+The server reads `ANTHROPIC_API_KEY` from the project's `.env`. To use it from
+Claude Code, create `.mcp.json` in the project root (it is gitignored because the
+path depends on the OS):
+
+```json
+{
+  "mcpServers": {
+    "latitud": { "command": ".venv/Scripts/latitud-mcp.exe" }
+  }
+}
+```
+
+On macOS/Linux the command is `.venv/bin/latitud-mcp`. For Claude Desktop, add
+the same entry to `claude_desktop_config.json` with the absolute path.
+
+Then try: *"Revisá esta clase: https://app.latitudapp.com/share/..."* or
+*"¿Cómo comparto una clase con mis alumnos?"*
+
 ## Layout
 
 ```
 src/latitud_assistant/
   api.py        HTTP API (FastAPI)
+  mcp_server.py MCP server: the same features as tools for Claude
+  claude.py     shared Claude call: model, prices, structured output, errors
   assistant.py  support questions answered by Claude
   knowledge.py  what the assistant knows about Latitud (until RAG)
   dates.py      free-text dates ("480 a.C.") -> comparable years
@@ -61,6 +94,7 @@ src/latitud_assistant/
   guides.py     reads the video guides into timestamped steps
   models.py     data coming from the Latitud API
   review.py     rule-based class review
+  review_llm.py content review by Claude, on top of the rules
   video_guides/ one Markdown guide per YouTube video
 evals/ask/
   cases.json    the 33 eval cases

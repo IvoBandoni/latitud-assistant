@@ -7,3 +7,6 @@ __pycache__/
 
 # Resultados de las evals: se regeneran con python -m evals.ask.run
 evals/ask/results/
+
+# Config MCP de cada máquina (la ruta al .venv cambia según el sistema)
+.mcp.json

@@ -31,6 +31,7 @@ from typing import Annotated
 
 import httpx2
 from anthropic import AsyncAnthropic
+from dotenv import load_dotenv
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field, ValidationError
@@ -231,6 +232,12 @@ def create_server(
 # ═══════════════════════════════════════════════════════════════════
 def main() -> None:
     logging.basicConfig(level=logging.INFO)
+
+    # Lee el .env del proyecto (ANTHROPIC_API_KEY, LATITUD_API_URL). Lo busca
+    # desde la carpeta de ESTE archivo hacia arriba, así lo encuentra aunque
+    # Claude arranque el servidor desde otra carpeta. No pisa las variables
+    # que ya existan: lo que venga en la config del cliente MCP gana.
+    load_dotenv()
 
     # Un solo cliente de Claude, creado la primera vez que se usa (ver
     # get_client en api.py). El SDK toma la clave de ANTHROPIC_API_KEY.
