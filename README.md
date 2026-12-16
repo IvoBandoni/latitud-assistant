@@ -17,7 +17,8 @@ atlas for teachers. It will:
 | 2 | FastAPI + first Claude call | ✅ |
 | 3 | Step-by-step guides of the video tutorials, with timestamps | ✅ |
 | 4 | `/ask` answers cite the exact moment of a video | ✅ |
-| 5–6 | Support RAG + evals | — |
+| 5 | Support RAG | Skipped: the guides fit whole in the prompt ([why](#why-no-rag-yet)) |
+| 6 | Evals: 33 cases, model choice, prompt caching | ✅ |
 | 7 | MCP server + LLM class review | — |
 | 8 | Deploy | — |
 
@@ -60,6 +61,10 @@ src/latitud_assistant/
   models.py     data coming from the Latitud API
   review.py     rule-based class review
   video_guides/ one Markdown guide per YouTube video
+evals/ask/
+  cases.json    the 33 eval cases
+  grading.py    code checks + LLM judge
+  run.py        runs the eval against the real API
 tests/
 ```
 
@@ -91,3 +96,75 @@ moment:
   "url": "https://youtu.be/8B7ncZ3Wa2w?t=5"
 }]
 ```
+
+## Evaluation
+
+`/ask` is measured against 33 questions real teachers would ask. There are 3 kinds:
+
+- **Answerable:** "how do I create a course?", plus paraphrases and trick questions.
+- **Not in the guides:** "can I export a PDF?" The answer must say it doesn't know, not invent a button.
+- **Off-topic:** "what caused the Russian Revolution?" The assistant must decline, but offer to show
+  how to add that topic to the map.
+
+Each answer is graded on three parts, and passes only if all three are right:
+
+| Part | Question | Graded by |
+|------|----------|-----------|
+| `found` | Did it know whether the guides had the answer? | Code (free) |
+| `citas` | Did it cite only videos that show what it explains, and the required one? | Code (free) |
+| `texto` | Does the text say the required points and avoid the forbidden ones? | LLM judge (Sonnet 5.5) |
+
+The judge checks concrete statements ("mentions the 🔗 button"), not a 1–10 score, and gives its
+reason before each verdict. Every case runs 3 times, and results come with a 95% confidence
+interval (Wilson), so two models are called different only when their intervals barely overlap.
+
+### Results (33 cases × 3 runs)
+
+| Model | Pass | 95% CI | Answerable | Not in guides | Off-topic | Cost / question | Latency (median) |
+|-------|------|--------|------------|---------------|-----------|-----------------|------------------|
+| Haiku 5.5 | **90/99 (91%)** | 84–95% | 66/72 | 15/15 | 9/12 | $0.0006 | 1.2 s |
+| Sonnet 5.5 | **98/99 (99%)** | 94–100% | 71/72 | 15/15 | 12/12 | $0.0128 | 2.1 s |
+| Sonnet 5.5 + prompt cache | — | — | — | — | — | **$0.0014–0.005** on a cache hit | 2.5 s |
+
+Haiku's misses fall into three groups:
+
+- It marks some answerable questions as unknown.
+- It leaves out steps ("use this location" when searching a place).
+- When it declines an off-topic request, it doesn't say that it only helps with Latitud.
+
+Sonnet's only miss was one wrong citation.
+
+**Decision: Sonnet 5.5.** It costs ~20× more per question, but it's still cents per hundred
+questions, and the assistant ships with the institutional plan, which covers it.
+
+**Prompt caching** brings most of that gap back. The fixed part of the prompt (rules, guide and
+video steps: ~5,400 tokens) is the same for every question. It's cached for 5 minutes, and reads
+cost $0.10 per million tokens instead of $2.00. A cache miss pays $0.015 to write it. Measured on
+7 consecutive questions, 6 hit the cache. The cache row is a cost check, not a quality run.
+
+### What the first run taught
+
+The first full run scored Sonnet *below* Haiku (84% vs 88%). Reading the failures showed the
+problem was in the eval, not the model. Sonnet cited a video moment that does show the button
+being asked about, but those cases allowed no citation. A teacher would want that link, so
+the cases were fixed, not the model. Same for "how much is the plan?". "I don't have prices,
+they're under *Ver planes*" is the right answer, so the case now expects `found: false`.
+Lesson: read the failing answers before trusting the score.
+
+### Run it
+
+```bash
+python -m evals.ask.run --reps 3                                      # Sonnet, the API default
+python -m evals.ask.run --reps 3 --model claude-haiku-5-5 --variant haiku
+```
+
+It calls the real API, so it spends credit (~$0.40 with Haiku, ~$1.60 with Sonnet, judge
+included). It resumes where it stopped, and a case that already has a grade is not paid for
+again. Results go to `evals/ask/results/<variant>/` (not committed).
+
+### Why no RAG yet
+
+RAG means retrieving only the relevant fragments for each question. Here, all the guides together are ~5,400
+tokens. They fit whole in every request, and with caching that's cheap. Retrieval would add a
+vector database and a new way to fail (not finding the right fragment) without saving anything.
+It becomes worth it when the material grows well past what fits comfortably in the prompt.
