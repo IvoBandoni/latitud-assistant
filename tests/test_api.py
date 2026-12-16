@@ -138,3 +138,65 @@ def test_ask_sin_clave_configurada(monkeypatch):
     get_client.cache_clear()  # por si otro test ya había creado el cliente
     response = client.post("/ask", json={"question": "¿Cómo creo un curso?"})
     assert response.status_code == 503
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# /review/content
+# ─────────────────────────────────────────────────────────────────────────────
+def test_review_content(claude):
+    claude.text = json.dumps(
+        {
+            "issues": [
+                {
+                    "event_id": 7,
+                    "code": "possible_factual_error",
+                    "quote": "en Buenos Aires",
+                    "message": "Revisalo.",
+                }
+            ]
+        }
+    )
+    event = {**GO_EVENT, "era": "ancient"}
+    response = client.post(
+        "/review/content", json={"events": [event], "class_name": "Mayo"}
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert [i["code"] for i in body["issues"]] == ["era_mismatch"]
+    assert body["content_issues"] == [
+        {
+            "event_id": 7,
+            "code": "possible_factual_error",
+            "severity": "warning",
+            "message": "Revisalo.",
+            "quote": "en Buenos Aires",
+        }
+    ]
+    assert body["usage"]["cost_usd"] == pytest.approx(0.004)
+
+
+def test_review_content_sin_nombre_de_clase(claude):
+    claude.text = json.dumps({"issues": []})
+    response = client.post("/review/content", json={"events": [GO_EVENT]})
+    assert response.status_code == 200
+    assert response.json()["content_issues"] == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"events": []},
+        {"events": [GO_EVENT] * 101},  # más que MAX_EVENTS
+        {"events": [GO_EVENT], "class_name": "a" * 201},
+    ],
+)
+def test_review_content_rechaza_sin_gastar(claude, body):
+    assert client.post("/review/content", json=body).status_code == 422
+    assert claude.requests == []
+
+
+def test_review_content_no_muestra_el_error_interno(claude):
+    claude.status = 500
+    response = client.post("/review/content", json={"events": [GO_EVENT]})
+    assert response.status_code == 503
+    assert "simulado" not in response.text

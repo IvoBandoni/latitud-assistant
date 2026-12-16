@@ -44,6 +44,7 @@ uvicorn latitud_assistant.api:app --reload --env-file .env
 |----------|--------------|
 | `GET /health` | Liveness check |
 | `POST /review` | Rule-based review of a class's events (no LLM, no cost) |
+| `POST /review/content` | Rules plus a Claude review of the content (possible factual errors, conflicting dates, unclear text, missing topics), each finding quoting the description, with token usage and cost |
 | `POST /ask` | Support question answered by Claude, with links to video moments, token usage and cost |
 
 Before committing: `ruff format`, `ruff check`, `pytest`.

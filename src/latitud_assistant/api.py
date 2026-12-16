@@ -33,6 +33,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from latitud_assistant.assistant import Answer, AssistantError, ask
 from latitud_assistant.models import Event
 from latitud_assistant.review import Issue, review_class
+from latitud_assistant.review_llm import MAX_EVENTS, ClassReview, review_class_llm
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +61,18 @@ class ReviewResponse(BaseModel):
     # Devolvemos {"issues": [...]} y no la lista suelta: así más adelante
     # se pueden sumar campos sin romper a quien ya usa la API.
     issues: list[Issue]
+
+
+class ContentReviewRequest(BaseModel):
+    """La clase que se quiere revisar con Claude."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    # Menos eventos que en /review: cada uno es texto que Claude lee y cobra.
+    events: list[Event] = Field(min_length=1, max_length=MAX_EVENTS)
+    # El nombre de la clase ayuda a ver qué temas faltan. Es opcional porque
+    # quien manda solo los eventos puede no tenerlo.
+    class_name: str | None = Field(default=None, max_length=200)
 
 
 class AskRequest(BaseModel):
@@ -152,4 +165,29 @@ async def ask_question(
         # 503 = "el servicio no está disponible ahora". El motivo real (sin
         # saldo, clave inválida...) queda en el log del servidor: a quien
         # pregunta no le sirve, y no conviene mostrarlo hacia afuera.
+        raise HTTPException(status_code=503, detail=UNAVAILABLE) from error
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# REVISIÓN CON CLAUDE
+# ─────────────────────────────────────────────────────────────────────────────
+# Una ruta aparte y no un parámetro de /review (?llm=true): una cuesta plata y
+# la otra no, y así se distinguen a simple vista en los logs, en los permisos
+# que se agreguen más adelante y en el cupo.
+#
+# ⚠ Igual que /ask: GASTA SALDO y todavía no pide login ni tiene cupo.
+@app.post("/review/content")
+async def review_content(
+    request: ContentReviewRequest,
+    client: Annotated[AsyncAnthropic, Depends(get_client)],
+) -> ClassReview:
+    """Revisa una clase con las reglas y con Claude. Tiene costo: ver usage."""
+    try:
+        # with_options() devuelve una COPIA del cliente con otra configuración,
+        # sin tocar el original. Una clase grande, con Claude pensando, puede
+        # tardar más que los 30 segundos que alcanzan para /ask.
+        return await review_class_llm(
+            client.with_options(timeout=90.0), request.events, request.class_name
+        )
+    except AssistantError as error:
         raise HTTPException(status_code=503, detail=UNAVAILABLE) from error
