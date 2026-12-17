@@ -142,7 +142,12 @@ def test_ask_no_muestra_el_error_interno(claude):
 def test_ask_sin_clave_configurada(monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     get_client.cache_clear()  # por si otro test ya había creado el cliente
-    response = client.post("/ask", json={"question": "¿Cómo creo un curso?"})
+    # Un docente logueado, pero el get_client de verdad (sin clave).
+    app.dependency_overrides[current_user] = lambda: User(id=1, role="teacher")
+    try:
+        response = client.post("/ask", json={"question": "¿Cómo creo un curso?"})
+    finally:
+        app.dependency_overrides.clear()
     assert response.status_code == 503
 
 

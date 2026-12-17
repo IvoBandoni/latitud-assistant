@@ -158,9 +158,12 @@ def get_client() -> AsyncAnthropic:
 @app.post("/ask")
 async def ask_question(
     request: AskRequest,
-    client: Annotated[AsyncAnthropic, Depends(get_client)],
+    # El orden importa: FastAPI resuelve las dependencias de arriba hacia
+    # abajo. Primero el login, así quien no tiene sesión recibe 401 aunque
+    # el servicio tenga otro problema.
     user: Annotated[User, Depends(current_user)],
     quota: Annotated[DailyQuota, Depends(get_quota)],
+    client: Annotated[AsyncAnthropic, Depends(get_client)],
 ) -> Answer:
     """Responde una pregunta de soporte sobre Latitud usando Claude."""
     quota.take(user.id)
@@ -186,9 +189,9 @@ async def ask_question(
 @app.post("/review/content")
 async def review_content(
     request: ContentReviewRequest,
-    client: Annotated[AsyncAnthropic, Depends(get_client)],
     user: Annotated[User, Depends(current_user)],
     quota: Annotated[DailyQuota, Depends(get_quota)],
+    client: Annotated[AsyncAnthropic, Depends(get_client)],
 ) -> ClassReview:
     """Revisa una clase con las reglas y con Claude. Tiene costo: ver usage."""
     quota.take(user.id)

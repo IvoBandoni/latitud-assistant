@@ -1,0 +1,14 @@
+# Lo que NO se manda a Docker al construir la imagen (≈ .gitignore).
+# Sobre todo .env: las claves van como variables de Railway, nunca en la imagen.
+.env
+.mcp.json
+.git
+.github
+.claude
+.venv
+.pytest_cache
+.ruff_cache
+**/__pycache__
+tests
+evals
+docs
