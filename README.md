@@ -1,13 +1,49 @@
 # Latitud Assistant
 
 AI assistant for [Latitud App](https://latitudapp.com), an interactive historical
-atlas for teachers. It will:
+atlas for teachers. It:
 
-- **Answer support questions** using the app's video guides (RAG with timestamped citations).
-- **Review a class**: flag inconsistent dates and eras, missing descriptions or sources
-  (deterministic rules), plus possible content issues (LLM).
-- **Draft a class**: propose geolocated events for a topic, for the teacher to approve.
-- **Expose these as MCP tools**, so Claude can work with Latitud data directly.
+- **Answers support questions** from the app's video tutorials, linking to the exact
+  second where each step is shown.
+- **Reviews a class**: deterministic rules flag inconsistent dates and eras or missing
+  descriptions; Claude then flags possible factual errors, conflicting dates, unclear
+  text and missing topics, each quoting the text it refers to.
+- **Works inside Claude** through an MCP server: paste a class's share link into Claude
+  Desktop or Claude Code and ask for a review.
+- **Is protected for production**: the routes that spend API credit need a Latitud
+  login (teachers and admins only) and have a daily quota per user.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    teacher([Teacher]) --> web[Latitud web<br/>Vercel]
+    web -->|login| go
+    subgraph railway [Railway]
+        go[Latitud API<br/>Go] --- db[(Postgres)]
+        assistant[Assistant API<br/>FastAPI]
+    end
+    teacher -->|Latitud JWT| assistant
+    assistant -->|/ask, /review/content| claude[Claude API]
+    desktop([Claude Desktop / Code]) -->|stdio| mcp[latitud-mcp]
+    mcp -->|GET /api/share/:token| go
+    mcp --> claude
+```
+
+The assistant never talks to Postgres. It trusts the login because it verifies the
+JWT the Go API signs (same `JWT_SECRET`), and the MCP server reads classes through
+the public, read-only share endpoint.
+
+Three ideas run through the code:
+
+- **Rules for what has an exact answer, the LLM for what's ambiguous.** A date that
+  doesn't match its era is a rule: free, instant, never wrong. A date in the text
+  that contradicts the event's date needs Claude.
+- **Verify what the LLM says.** Every video citation must match a real step, and every
+  review finding must quote the class text verbatim; the code drops anything it can't
+  check. LLM findings are never marked as errors, only "worth checking".
+- **Measure before choosing.** The model for `/ask` was picked with a 33-case eval
+  (see [Evaluation](#evaluation)).
 
 ## Status
 
@@ -20,7 +56,7 @@ atlas for teachers. It will:
 | 5 | Support RAG | Skipped: the guides fit whole in the prompt ([why](#why-no-rag-yet)) |
 | 6 | Evals: 33 cases, model choice, prompt caching | ✅ |
 | 7 | MCP server + LLM class review | ✅ (demo video pending) |
-| 8 | Deploy | — |
+| 8 | Login + quota, Docker, CI, deploy to Railway | 🚧 code done, deploy pending |
 
 ## Run locally
 
@@ -31,23 +67,55 @@ pip install -e ".[dev]"
 pytest
 ```
 
-To use `/ask`, copy `.env.example` to `.env` and add your Anthropic API key. The tests
-use a simulated Claude, so they need no key and cost nothing.
+The tests use a simulated Claude, so they need no key and cost nothing.
 
-Start the API and open http://127.0.0.1:8000/docs to try it from the browser:
+To call Claude, copy `.env.example` to `.env` and fill in `ANTHROPIC_API_KEY` and
+`JWT_SECRET` (locally, any string of 32+ characters). Start the API:
 
 ```bash
 uvicorn latitud_assistant.api:app --reload --env-file .env
 ```
 
-| Endpoint | What it does |
-|----------|--------------|
-| `GET /health` | Liveness check |
-| `POST /review` | Rule-based review of a class's events (no LLM, no cost) |
-| `POST /review/content` | Rules plus a Claude review of the content (possible factual errors, conflicting dates, unclear text, missing topics), each finding quoting the description, with token usage and cost |
-| `POST /ask` | Support question answered by Claude, with links to video moments, token usage and cost |
+`/ask` and `/review/content` need a Latitud login. Locally, sign a test token with
+your `JWT_SECRET`:
+
+```bash
+python -c "import jwt,time,os; from dotenv import load_dotenv; load_dotenv(); print(jwt.encode({'user_id':1,'role':'teacher','exp':int(time.time())+3600}, os.environ['JWT_SECRET'], algorithm='HS256'))"
+```
+
+Then open http://127.0.0.1:8000/docs, click **Authorize** and paste it.
+
+| Endpoint | Login | What it does |
+|----------|-------|--------------|
+| `GET /health` | — | Liveness check |
+| `POST /review` | — | Rule-based review of a class's events (no LLM, no cost) |
+| `POST /review/content` | ✅ | Rules plus a Claude review of the content (possible factual errors, conflicting dates, unclear text, missing topics), each finding quoting the description, with token usage and cost |
+| `POST /ask` | ✅ | Support question answered by Claude, with links to video moments, token usage and cost |
+
+Routes with login answer `401` without a valid token, `403` for roles other than
+`teacher` and `admin`, and `429` once the user's daily quota is used up (20 by
+default, counted in Argentina's time zone). If Claude fails, the request doesn't
+count against the quota.
 
 Before committing: `ruff format`, `ruff check`, `pytest`.
+
+## Deploy
+
+The service runs on Railway from the `Dockerfile` (multi-stage, non-root user).
+`railway.json` sets `/health` as the health check, so Railway only switches traffic
+to a new version once it answers. GitHub Actions runs `ruff`, `pytest` (Python 3.10
+and 3.12) and `docker build` on every push, and Railway waits for it to pass.
+
+Environment variables on Railway:
+
+| Variable | Value |
+|----------|-------|
+| `ANTHROPIC_API_KEY` | The Anthropic key |
+| `JWT_SECRET` | The same one as the Latitud Go API |
+| `ASSISTANT_DAILY_LIMIT` | Optional, default 20 |
+
+The quota lives in memory: it resets when the service restarts and assumes a single
+instance. The reasoning is in [docs/adr-001-deploy.md](docs/adr-001-deploy.md).
 
 ## MCP server
 
@@ -62,7 +130,8 @@ With a share link, the server takes only the token and reads the class from the
 public, read-only `GET /api/share/:token` of the Latitud API, so it needs no
 Latitud credentials. It never requests the host in the link.
 
-The server reads `ANTHROPIC_API_KEY` from the project's `.env`. To use it from
+The MCP server runs on the user's machine with their own `ANTHROPIC_API_KEY`
+(read from the project's `.env`), so it doesn't go through the login or the quota. To use it from
 Claude Code, create `.mcp.json` in the project root (it is gitignored because the
 path depends on the OS):
 
@@ -85,6 +154,7 @@ Then try: *"Revisá esta clase: https://app.latitudapp.com/share/..."* or
 ```
 src/latitud_assistant/
   api.py        HTTP API (FastAPI)
+  auth.py       Latitud login (JWT) and daily quota
   mcp_server.py MCP server: the same features as tools for Claude
   claude.py     shared Claude call: model, prices, structured output, errors
   assistant.py  support questions answered by Claude
@@ -96,6 +166,7 @@ src/latitud_assistant/
   review.py     rule-based class review
   review_llm.py content review by Claude, on top of the rules
   video_guides/ one Markdown guide per YouTube video
+docs/          architecture decision records
 evals/ask/
   cases.json    the 33 eval cases
   grading.py    code checks + LLM judge
