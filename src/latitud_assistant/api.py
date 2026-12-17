@@ -31,6 +31,7 @@ from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from latitud_assistant.assistant import Answer, AssistantError, ask
+from latitud_assistant.auth import DailyQuota, User, current_user, get_quota
 from latitud_assistant.models import Event
 from latitud_assistant.review import Issue, review_class
 from latitud_assistant.review_llm import MAX_EVENTS, ClassReview, review_class_llm
@@ -149,19 +150,25 @@ def get_client() -> AsyncAnthropic:
 #
 # Annotated[Tipo, extra] = "es de este Tipo, y además tené en cuenta esto".
 #
-# ⚠ Esta ruta GASTA SALDO y todavía no pide login ni tiene cupo. Está bien
-# mientras corra solo en tu máquina; hay que agregar las dos cosas antes de
-# publicarla.
+# Esta ruta GASTA SALDO, así que también inyecta al usuario (current_user
+# verifica el token de Latitud, ver auth.py) y su cupo del día. FastAPI
+# resuelve las dependencias ANTES de entrar: sin token válido, responde 401
+# y ni se llega a llamar a Claude.
 # ═══════════════════════════════════════════════════════════════════
 @app.post("/ask")
 async def ask_question(
     request: AskRequest,
     client: Annotated[AsyncAnthropic, Depends(get_client)],
+    user: Annotated[User, Depends(current_user)],
+    quota: Annotated[DailyQuota, Depends(get_quota)],
 ) -> Answer:
     """Responde una pregunta de soporte sobre Latitud usando Claude."""
+    quota.take(user.id)
     try:
         return await ask(client, request.question)
     except AssistantError as error:
+        # Si Claude falló, el docente no recibió nada: le devolvemos la consulta.
+        quota.give_back(user.id)
         # 503 = "el servicio no está disponible ahora". El motivo real (sin
         # saldo, clave inválida...) queda en el log del servidor: a quien
         # pregunta no le sirve, y no conviene mostrarlo hacia afuera.
@@ -175,13 +182,16 @@ async def ask_question(
 # la otra no, y así se distinguen a simple vista en los logs, en los permisos
 # que se agreguen más adelante y en el cupo.
 #
-# ⚠ Igual que /ask: GASTA SALDO y todavía no pide login ni tiene cupo.
+# Igual que /ask: pide login y descuenta del mismo cupo diario.
 @app.post("/review/content")
 async def review_content(
     request: ContentReviewRequest,
     client: Annotated[AsyncAnthropic, Depends(get_client)],
+    user: Annotated[User, Depends(current_user)],
+    quota: Annotated[DailyQuota, Depends(get_quota)],
 ) -> ClassReview:
     """Revisa una clase con las reglas y con Claude. Tiene costo: ver usage."""
+    quota.take(user.id)
     try:
         # with_options() devuelve una COPIA del cliente con otra configuración,
         # sin tocar el original. Una clase grande, con Claude pensando, puede
@@ -190,4 +200,5 @@ async def review_content(
             client.with_options(timeout=90.0), request.events, request.class_name
         )
     except AssistantError as error:
+        quota.give_back(user.id)
         raise HTTPException(status_code=503, detail=UNAVAILABLE) from error

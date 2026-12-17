@@ -16,6 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from latitud_assistant.api import app, get_client
+from latitud_assistant.auth import DailyQuota, User, current_user, get_quota
 
 client = TestClient(app)
 
@@ -89,6 +90,11 @@ def claude(fake_claude):
     # Cambia get_client por una función que devuelve el cliente simulado.
     # `lambda: x` es una función sin nombre (≈ () -> x en Java).
     app.dependency_overrides[get_client] = lambda: fake_claude.client
+    # Un docente ya logueado, con un cupo nuevo en cada test. El login y el
+    # cupo de verdad se prueban en test_auth.py.
+    app.dependency_overrides[current_user] = lambda: User(id=1, role="teacher")
+    quota = DailyQuota(limit=20)
+    app.dependency_overrides[get_quota] = lambda: quota
     yield fake_claude
     app.dependency_overrides.clear()
 
