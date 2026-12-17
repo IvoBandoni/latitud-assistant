@@ -1,0 +1,54 @@
+# .github/workflows/ci.yml
+#
+# ═══════════════════════════════════════════════════════════════════
+# ¿QUÉ ES ESTO?
+# ═══════════════════════════════════════════════════════════════════
+# GitHub Actions: en cada push y en cada pull request, GitHub levanta una
+# máquina limpia y corre lo mismo que corrés antes de cada commit
+# (ruff format → ruff check → pytest), más el build de la imagen Docker.
+#
+# Railway está configurado para esperar a que esto pase ("Wait for CI")
+# antes de deployar: si un test falla, el cambio no llega a producción.
+#
+# Los tests usan el Claude simulado, así que acá no hace falta ninguna
+# clave ni se gasta saldo.
+# ═══════════════════════════════════════════════════════════════════
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Si llega un push nuevo mientras corre el anterior, cancela el viejo.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        # 3.10 es la mínima de pyproject.toml; 3.12 es la de la imagen Docker.
+        python-version: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - run: pip install -e ".[dev]"
+      - run: ruff format --check src tests evals
+      - run: ruff check src tests evals
+      - run: pytest -q
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Solo construye la imagen para ver que no se rompió; no la publica.
+      - run: docker build -t latitud-assistant .
