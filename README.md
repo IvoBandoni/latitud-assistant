@@ -58,7 +58,7 @@ Three ideas run through the code:
 | 5 | Support RAG | Skipped: the guides fit whole in the prompt ([why](#why-no-rag-yet)) |
 | 6 | Evals: 33 cases, model choice, prompt caching | ✅ |
 | 7 | MCP server + LLM class review | ✅ (demo video pending) |
-| 8 | Login + quota, Docker, CI, deploy to Railway | 🚧 code done, deploy pending |
+| 8 | Login + quota, Docker, CI, deploy to Railway | ✅ |
 
 ## Run locally
 
@@ -98,6 +98,10 @@ count against the quota.
 Before committing: `ruff format`, `ruff check`, `pytest`.
 
 ## Deploy
+
+Live at **https://latitud-assistant-production.up.railway.app** (interactive docs at
+[`/docs`](https://latitud-assistant-production.up.railway.app/docs)). The routes without
+cost can be tried there directly; the ones that call Claude need an Institucional login.
 
 The service runs on Railway from the `Dockerfile` (multi-stage, non-root user).
 `railway.json` sets `/health` as the health check, so Railway only switches traffic
