@@ -23,7 +23,6 @@
 """Servidor MCP de Latitud: ayuda de soporte y revisión de clases."""
 
 import logging
-import os
 import re
 from collections.abc import Callable
 from functools import lru_cache
@@ -38,14 +37,11 @@ from pydantic import Field, ValidationError
 
 from latitud_assistant.assistant import Answer, ask
 from latitud_assistant.claude import AssistantError
+from latitud_assistant.latitud import latitud_api_url
 from latitud_assistant.models import Event
 from latitud_assistant.review_llm import ClassReview, review_class_llm
 
 logger = logging.getLogger(__name__)
-
-# La API Go de Latitud en producción. Se puede cambiar con una variable de
-# entorno para apuntar a una copia local (http://localhost:8080).
-DEFAULT_LATITUD_API_URL = "https://chronosmap-production-66c6.up.railway.app"
 
 UNAVAILABLE = "El asistente no está disponible en este momento."
 
@@ -247,7 +243,7 @@ def main() -> None:
         return AsyncAnthropic(timeout=90.0)
 
     latitud = httpx2.AsyncClient(
-        base_url=os.environ.get("LATITUD_API_URL", DEFAULT_LATITUD_API_URL),
+        base_url=latitud_api_url(),
         timeout=15.0,
     )
     create_server(claude, latitud).run("stdio")

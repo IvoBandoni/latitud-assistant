@@ -3,118 +3,141 @@
 # ═══════════════════════════════════════════════════════════════════
 # ¿CÓMO SE PRUEBA EL LOGIN SIN LA API DE GO?
 # ═══════════════════════════════════════════════════════════════════
-# Fabricamos los tokens nosotros, con una JWT_SECRET de prueba y los
-# mismos datos que pone GenerateToken() en Go. Si el asistente acepta
-# estos tokens, acepta los de Latitud: la firma HS256 es un estándar,
-# no importa en qué lenguaje se calcule.
+# Con una API de Latitud simulada (MockTransport, como en
+# test_mcp_server.py): tiene una tabla token → usuario y responde a
+# GET /api/auth/me igual que la de verdad (handlers/auth.go: Me).
 #
-# Las rutas se prueban de punta a punta (token → login → cupo → Claude
-# simulado). La clase DailyQuota se prueba además sola, abajo.
+# Las rutas se prueban de punta a punta (token → /api/auth/me → plan →
+# cupo → Claude simulado). UserCache y DailyQuota se prueban además solas.
 # ═══════════════════════════════════════════════════════════════════
 
-import time
 from datetime import date
 
-import jwt
+import httpx2
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from latitud_assistant.api import app, get_client
-from latitud_assistant.auth import DailyQuota, get_quota
+from latitud_assistant.auth import (
+    DailyQuota,
+    User,
+    UserCache,
+    get_latitud,
+    get_quota,
+    get_user_cache,
+)
 
 client = TestClient(app)
 
-SECRET = "clave-de-prueba-de-al-menos-32-bytes!!"
 ASK = {"question": "¿Cómo comparto una clase?"}
 EVENT = {"id": 1, "name": "Revolución de Mayo", "date": "1810", "era": "modern"}
 NO_ISSUES = '{"issues": []}'  # lo que contesta Claude en /review/content
 
 
-def token(
-    role="teacher",
-    user_id=5,
-    secret=SECRET,
-    expires_in=3600,
-    algorithm="HS256",
-    **extra,
-):
-    """Un token con la forma de los que emite la API de Go."""
-    claims = {"user_id": user_id, "role": role, "org_id": 1, "course_id": None, **extra}
-    if expires_in is not None:
-        claims["exp"] = int(time.time()) + expires_in
-    return jwt.encode(claims, secret, algorithm=algorithm)
+class FakeLatitud:
+    """La API Go simulada, solo con GET /api/auth/me."""
+
+    def __init__(self) -> None:
+        # token → (id, rol, plan de su organización)
+        self.users = {
+            "docente-inst": (5, "teacher", "institucional"),
+            "otro-docente-inst": (6, "teacher", "institucional"),
+            "admin-inst": (7, "admin", "institucional"),
+            "alumno-inst": (8, "student", "institucional"),
+            "docente-plan-docente": (9, "teacher", "docente"),
+            "docente-gratis": (10, "teacher", "free"),
+        }
+        self.calls = 0
+        self.status: int | None = None  # para forzar un error
+        self.client = httpx2.AsyncClient(
+            base_url="https://latitud.test",
+            transport=httpx2.MockTransport(self._respond),
+        )
+
+    def _respond(self, request: httpx2.Request) -> httpx2.Response:
+        self.calls += 1
+        assert request.url.path == "/api/auth/me"
+        if self.status is not None:
+            return httpx2.Response(self.status, json={"error": "simulado"})
+        token = request.headers.get("Authorization", "").removeprefix("Bearer ")
+        if token not in self.users:
+            return httpx2.Response(401, json={"error": "Token inválido o expirado"})
+        user_id, role, plan = self.users[token]
+        user = {"id": user_id, "name": "Ana", "role": role, "org_plan": plan}
+        return httpx2.Response(200, json={"user": user})
 
 
-def auth(value):
-    return {"Authorization": f"Bearer {value}"}
+def auth(token):
+    return {"Authorization": f"Bearer {token}"}
 
 
 @pytest.fixture
-def quota(fake_claude, monkeypatch):
-    """Claude simulado, la clave de prueba y un cupo chico de 2 consultas."""
-    monkeypatch.setenv("JWT_SECRET", SECRET)
+def latitud(fake_claude):
+    """Claude y Latitud simulados, un caché vacío y un cupo de 2 consultas."""
+    fake = FakeLatitud()
     app.dependency_overrides[get_client] = lambda: fake_claude.client
-    small = DailyQuota(limit=2)
-    app.dependency_overrides[get_quota] = lambda: small
-    yield small
+    app.dependency_overrides[get_latitud] = lambda: fake.client
+    cache = UserCache()
+    app.dependency_overrides[get_user_cache] = lambda: cache
+    fake.quota = DailyQuota(limit=2)
+    app.dependency_overrides[get_quota] = lambda: fake.quota
+    yield fake
     app.dependency_overrides.clear()
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# LOGIN
+# QUIÉN PUEDE USARLO
 # ─────────────────────────────────────────────────────────────────────────────
-@pytest.mark.parametrize("role", ["teacher", "admin"])
-def test_docentes_y_admins_pueden_usar_el_asistente(quota, role):
-    response = client.post("/ask", json=ASK, headers=auth(token(role=role)))
+@pytest.mark.parametrize("token", ["docente-inst", "admin-inst"])
+def test_docentes_y_admins_institucionales_pueden_usarlo(latitud, token):
+    response = client.post("/ask", json=ASK, headers=auth(token))
     assert response.status_code == 200
 
 
-def test_sin_token_pide_iniciar_sesion(quota, fake_claude):
+def test_sin_token_pide_iniciar_sesion(latitud, fake_claude):
     response = client.post("/ask", json=ASK)
     assert response.status_code == 401
     assert "Iniciá sesión" in response.json()["detail"]
-    assert fake_claude.requests == []  # no se gastó nada
+    assert latitud.calls == 0  # ni siquiera se consultó a la API de Go
+    assert fake_claude.requests == []
 
 
-@pytest.mark.parametrize(
-    "bad_token",
-    [
-        pytest.param(
-            token(secret="otra-clave-de-al-menos-32-bytes!!!!"), id="otra firma"
-        ),
-        pytest.param(token(expires_in=-60), id="vencido"),
-        pytest.param(token(expires_in=None), id="sin vencimiento"),
-        pytest.param(token(algorithm="none", secret=None), id="sin firma (alg none)"),
-        pytest.param(token(user_id=None), id="sin usuario"),
-        pytest.param("no-es-un-token", id="basura"),
-    ],
-)
-def test_rechaza_tokens_invalidos(quota, fake_claude, bad_token):
-    response = client.post("/ask", json=ASK, headers=auth(bad_token))
+def test_token_que_latitud_no_reconoce(latitud, fake_claude):
+    response = client.post("/ask", json=ASK, headers=auth("vencido"))
     assert response.status_code == 401
     assert fake_claude.requests == []
 
 
-@pytest.mark.parametrize("role", ["student", "social", "premium"])
-def test_otros_roles_no_pueden_usarlo(quota, fake_claude, role):
-    response = client.post("/ask", json=ASK, headers=auth(token(role=role)))
+def test_alumno_no_puede_usarlo(latitud, fake_claude):
+    response = client.post("/ask", json=ASK, headers=auth("alumno-inst"))
     assert response.status_code == 403
+    assert "docentes" in response.json()["detail"]
     assert fake_claude.requests == []
 
 
-def test_sin_jwt_secret_no_deja_pasar_a_nadie(quota, fake_claude, monkeypatch):
-    monkeypatch.delenv("JWT_SECRET")
-    response = client.post("/ask", json=ASK, headers=auth(token()))
+@pytest.mark.parametrize("token", ["docente-plan-docente", "docente-gratis"])
+def test_otros_planes_no_lo_incluyen(latitud, fake_claude, token):
+    response = client.post("/ask", json=ASK, headers=auth(token))
+    assert response.status_code == 403
+    assert "plan Institucional" in response.json()["detail"]
+    assert fake_claude.requests == []
+
+
+@pytest.mark.parametrize("status", [500, 502])
+def test_si_latitud_falla_no_deja_pasar(latitud, fake_claude, status):
+    latitud.status = status
+    response = client.post("/ask", json=ASK, headers=auth("docente-inst"))
     assert response.status_code == 503
+    assert "simulado" not in response.text
     assert fake_claude.requests == []
 
 
-def test_review_content_tambien_pide_login(quota, fake_claude):
+def test_review_content_tambien_pide_login(latitud, fake_claude):
     fake_claude.text = NO_ISSUES
     body = {"events": [EVENT]}
     assert client.post("/review/content", json=body).status_code == 401
-    response = client.post("/review/content", json=body, headers=auth(token()))
+    response = client.post("/review/content", json=body, headers=auth("docente-inst"))
     assert response.status_code == 200
 
 
@@ -124,12 +147,38 @@ def test_las_rutas_sin_costo_no_piden_login():
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# CACHÉ DEL USUARIO
+# ─────────────────────────────────────────────────────────────────────────────
+def test_no_consulta_a_latitud_en_cada_pedido(latitud):
+    client.post("/ask", json=ASK, headers=auth("docente-inst"))
+    client.post("/ask", json=ASK, headers=auth("docente-inst"))
+    assert latitud.calls == 1
+
+
+def test_el_cache_vence():
+    clock = [0.0]
+    cache = UserCache(seconds=300, now=lambda: clock[0])
+    user = User(id=5, role="teacher", plan="institucional")
+    cache.put("token", user)
+    assert cache.get("token") == user
+
+    clock[0] = 301  # pasaron 5 minutos: hay que volver a preguntar
+    assert cache.get("token") is None
+
+
+def test_el_cache_no_guarda_el_token_en_claro():
+    cache = UserCache()
+    cache.put("secreto", User(id=5, role="teacher", plan="institucional"))
+    assert "secreto" not in cache._users
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # CUPO
 # ─────────────────────────────────────────────────────────────────────────────
-def test_corta_al_llegar_al_limite(quota, fake_claude):
+def test_corta_al_llegar_al_limite(latitud, fake_claude):
     # Las dos rutas descuentan del mismo cupo.
     fake_claude.text = NO_ISSUES
-    headers = auth(token())
+    headers = auth("docente-inst")
     for _ in range(2):
         response = client.post(
             "/review/content", json={"events": [EVENT]}, headers=headers
@@ -142,24 +191,24 @@ def test_corta_al_llegar_al_limite(quota, fake_claude):
     assert len(fake_claude.requests) == 2  # la tercera no llegó a Claude
 
 
-def test_el_cupo_es_por_usuario(quota):
+def test_el_cupo_es_por_usuario(latitud):
     for _ in range(2):
-        client.post("/ask", json=ASK, headers=auth(token(user_id=5)))
-    response = client.post("/ask", json=ASK, headers=auth(token(user_id=6)))
+        client.post("/ask", json=ASK, headers=auth("docente-inst"))
+    response = client.post("/ask", json=ASK, headers=auth("otro-docente-inst"))
     assert response.status_code == 200
 
 
-def test_si_claude_falla_devuelve_la_consulta(quota, fake_claude):
+def test_si_claude_falla_devuelve_la_consulta(latitud, fake_claude):
     fake_claude.status = 500
-    response = client.post("/ask", json=ASK, headers=auth(token()))
+    response = client.post("/ask", json=ASK, headers=auth("docente-inst"))
     assert response.status_code == 503
-    assert quota.used(5) == 0
+    assert latitud.quota.used(5) == 0
 
 
-def test_un_pedido_invalido_no_gasta_cupo(quota):
-    response = client.post("/ask", json={"question": ""}, headers=auth(token()))
+def test_un_pedido_invalido_no_gasta_cupo(latitud):
+    response = client.post("/ask", json={"question": ""}, headers=auth("docente-inst"))
     assert response.status_code == 422
-    assert quota.used(5) == 0
+    assert latitud.quota.used(5) == 0
 
 
 def test_el_cupo_se_renueva_al_otro_dia():

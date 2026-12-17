@@ -92,7 +92,9 @@ def claude(fake_claude):
     app.dependency_overrides[get_client] = lambda: fake_claude.client
     # Un docente ya logueado, con un cupo nuevo en cada test. El login y el
     # cupo de verdad se prueban en test_auth.py.
-    app.dependency_overrides[current_user] = lambda: User(id=1, role="teacher")
+    app.dependency_overrides[current_user] = lambda: User(
+        id=1, role="teacher", plan="institucional"
+    )
     quota = DailyQuota(limit=20)
     app.dependency_overrides[get_quota] = lambda: quota
     yield fake_claude
@@ -143,7 +145,9 @@ def test_ask_sin_clave_configurada(monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     get_client.cache_clear()  # por si otro test ya había creado el cliente
     # Un docente logueado, pero el get_client de verdad (sin clave).
-    app.dependency_overrides[current_user] = lambda: User(id=1, role="teacher")
+    app.dependency_overrides[current_user] = lambda: User(
+        id=1, role="teacher", plan="institucional"
+    )
     try:
         response = client.post("/ask", json={"question": "¿Cómo creo un curso?"})
     finally:

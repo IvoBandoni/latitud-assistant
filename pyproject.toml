@@ -61,7 +61,6 @@ dependencies = [
     "mcp>=2.3",        # SDK oficial de MCP: el servidor de herramientas para Claude
     "httpx2",          # cliente HTTP: el servidor MCP lee las clases de Latitud
     "python-dotenv",   # lee el archivo .env (la clave de Anthropic)
-    "pyjwt>=2.8",      # verifica el token de login de Latitud (ver auth.py)
 ]
 
 # Comandos que quedan instalados con `pip install -e .`: escribir

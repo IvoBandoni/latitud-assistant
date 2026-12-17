@@ -20,7 +20,12 @@ la app. Latitud App ya corre en Railway (la API en Go y Postgres) y en Vercel (l
   todavía. Lo que sí es un problema es el **gasto**: publicadas sin protección, cualquiera
   con la URL puede vaciar la cuenta de Anthropic.
 - El login ya existe en la API de Go: es un JWT HS256 firmado con `JWT_SECRET`, que vence
-  a los 7 días y lleva `user_id`, `role` y `org_id`.
+  a los 7 días y lleva `user_id`, `role` y `org_id`. El **plan no viaja en el token**: es
+  de la organización (`free`, `docente`, `institucional`) y puede cambiar en cualquier
+  momento. `GET /api/auth/me` lo devuelve como `org_plan`.
+- Decisión de negocio (2026-12-16): el asistente es solo para el plan Institucional,
+  cuyo precio cubre el costo de Claude. Se mide el uso con la escuela piloto hasta
+  febrero antes de abrirlo a otros planes.
 
 Hay que decidir cuatro cosas: cómo se construye la imagen, qué pasa antes de cada deploy,
 cómo cambia una versión por otra y cómo se protegen las rutas con costo.
@@ -42,10 +47,12 @@ cómo cambia una versión por otra y cómo se protegen las rutas con costo.
 - Blue-green, canary o rolling de verdad.
 
 **Protección de `/ask` y `/review/content`**
-- Verificar el JWT de Latitud en el asistente con la misma `JWT_SECRET`, aceptar solo
-  `teacher` y `admin` y fijar un cupo diario por usuario, en memoria
+- Reenviar el token a `GET /api/auth/me` de la API de Go, que lo valida y devuelve rol
+  y plan; guardar la respuesta 5 minutos; aceptar solo `teacher`/`admin` de plan
+  Institucional, con un cupo diario por usuario en memoria
   (implementado: `src/latitud_assistant/auth.py`, 20 por día por defecto).
-- Preguntarle a la API de Go si el token es válido, en cada pedido.
+- Verificar la firma del JWT en el asistente, con una copia de `JWT_SECRET`
+  (se implementó primero y se reemplazó: igual había que consultar el plan).
 - Una clave fija del asistente y un tope total por día.
 - No publicar esas rutas: usarlas solo en local o por MCP.
 
@@ -61,7 +68,8 @@ cómo cambia una versión por otra y cómo se protegen las rutas con costo.
 
 <!--
 Qué perdemos o pagamos. Pistas para pensar:
-- ¿Qué pasa si se filtra JWT_SECRET, ahora que vive en dos servicios?
+- ¿Qué pasa con el asistente si la API de Go se cae? ¿Y si una escuela deja el plan,
+  cuánto tarda en perder el acceso?
 - ¿Qué pasa con los contadores del cupo cuando el servicio se reinicia en un deploy?
 - ¿Qué estrategia de ByteByteGo es la de Railway, y qué le falta para ser canary?
 -->

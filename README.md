@@ -10,8 +10,8 @@ atlas for teachers. It:
   text and missing topics, each quoting the text it refers to.
 - **Works inside Claude** through an MCP server: paste a class's share link into Claude
   Desktop or Claude Code and ask for a review.
-- **Is protected for production**: the routes that spend API credit need a Latitud
-  login (teachers and admins only) and have a daily quota per user.
+- **Is protected for production**: the routes that spend API credit are for teachers
+  and admins of schools on the Institucional plan, with a daily quota per user.
 
 ## Architecture
 
@@ -23,16 +23,18 @@ flowchart LR
         go[Latitud API<br/>Go] --- db[(Postgres)]
         assistant[Assistant API<br/>FastAPI]
     end
-    teacher -->|Latitud JWT| assistant
+    teacher -->|Latitud token| assistant
+    assistant -->|who is this? which plan?<br/>GET /api/auth/me| go
     assistant -->|/ask, /review/content| claude[Claude API]
     desktop([Claude Desktop / Code]) -->|stdio| mcp[latitud-mcp]
     mcp -->|GET /api/share/:token| go
     mcp --> claude
 ```
 
-The assistant never talks to Postgres. It trusts the login because it verifies the
-JWT the Go API signs (same `JWT_SECRET`), and the MCP server reads classes through
-the public, read-only share endpoint.
+The assistant never talks to Postgres and holds no Latitud secrets. It forwards the
+user's token to the Go API's `GET /api/auth/me`, which validates it and returns the
+role and the organization's plan (cached for 5 minutes). The MCP server reads classes
+through the public, read-only share endpoint.
 
 Three ideas run through the code:
 
@@ -69,21 +71,17 @@ pytest
 
 The tests use a simulated Claude, so they need no key and cost nothing.
 
-To call Claude, copy `.env.example` to `.env` and fill in `ANTHROPIC_API_KEY` and
-`JWT_SECRET` (locally, any string of 32+ characters). Start the API:
+To call Claude, copy `.env.example` to `.env` and fill in `ANTHROPIC_API_KEY`.
+Start the API:
 
 ```bash
 uvicorn latitud_assistant.api:app --reload --env-file .env
 ```
 
-`/ask` and `/review/content` need a Latitud login. Locally, sign a test token with
-your `JWT_SECRET`:
-
-```bash
-python -c "import jwt,time,os; from dotenv import load_dotenv; load_dotenv(); print(jwt.encode({'user_id':1,'role':'teacher','exp':int(time.time())+3600}, os.environ['JWT_SECRET'], algorithm='HS256'))"
-```
-
-Then open http://127.0.0.1:8000/docs, click **Authorize** and paste it.
+`/ask` and `/review/content` need the token of a Latitud teacher or admin whose school
+is on the Institucional plan. Get one from `POST /api/auth/login` of the Latitud API
+(production, or a local copy set in `LATITUD_API_URL`), then open
+http://127.0.0.1:8000/docs, click **Authorize** and paste it.
 
 | Endpoint | Login | What it does |
 |----------|-------|--------------|
@@ -92,8 +90,8 @@ Then open http://127.0.0.1:8000/docs, click **Authorize** and paste it.
 | `POST /review/content` | ✅ | Rules plus a Claude review of the content (possible factual errors, conflicting dates, unclear text, missing topics), each finding quoting the description, with token usage and cost |
 | `POST /ask` | ✅ | Support question answered by Claude, with links to video moments, token usage and cost |
 
-Routes with login answer `401` without a valid token, `403` for roles other than
-`teacher` and `admin`, and `429` once the user's daily quota is used up (20 by
+Routes with login answer `401` without a valid token, `403` for students or for
+schools on another plan, `503` if the Latitud API can't be reached, and `429` once the user's daily quota is used up (20 by
 default, counted in Argentina's time zone). If Claude fails, the request doesn't
 count against the quota.
 
@@ -111,7 +109,7 @@ Environment variables on Railway:
 | Variable | Value |
 |----------|-------|
 | `ANTHROPIC_API_KEY` | The Anthropic key |
-| `JWT_SECRET` | The same one as the Latitud Go API |
+| `LATITUD_API_URL` | Optional, defaults to the production Go API |
 | `ASSISTANT_DAILY_LIMIT` | Optional, default 20 |
 
 The quota lives in memory: it resets when the service restarts and assumes a single
@@ -154,7 +152,8 @@ Then try: *"Revisá esta clase: https://app.latitudapp.com/share/..."* or
 ```
 src/latitud_assistant/
   api.py        HTTP API (FastAPI)
-  auth.py       Latitud login (JWT) and daily quota
+  auth.py       Latitud login, Institucional plan check and daily quota
+  latitud.py    where the Latitud Go API is
   mcp_server.py MCP server: the same features as tools for Claude
   claude.py     shared Claude call: model, prices, structured output, errors
   assistant.py  support questions answered by Claude
